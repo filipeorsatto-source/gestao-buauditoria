@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-11-26.1';
+const APP_BUILD_ID = '2026-12-01.1';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -13369,6 +13369,9 @@ function DemandasPage({data, actions}){
   const [mesFinalizacaoFilter, setMesFinalizacaoFilter] = useState([]);
   const [mesPlanningFilter, setMesPlanningFilter] = useState([]);
   const [clienteFilter, setClienteFilter] = useState([]);
+  // Pedido em 01/12/2026: filtro próprio "Data de conclusão?" (Sim/Não) — independe do filtro de Status.
+  // "Sim" = ticket com data de conclusão (do Movidesk ou lançada manualmente), mesmo que o status não seja terminal.
+  const [concluidoFilter, setConcluidoFilter] = useState([]);
   const [tipoFilter, setTipoFilter] = useState([]);
   const [classificacaoFilter, setClassificacaoFilter] = useState([]);
   const [respDevFilter, setRespDevFilter] = useState([]);
@@ -13401,12 +13404,13 @@ function DemandasPage({data, actions}){
     }
     if(mesPlanningFilter.length && !mesPlanningFilter.map(String).includes(String(m.mesPlanning))) return false;
     if(!demandaFiltroMatch(clienteFilter, m.cliente)) return false;
+    if(concluidoFilter.length && !concluidoFilter.includes(m.concluidoEm ? 'sim' : 'nao')) return false;
     if(!demandaFiltroMatch(tipoFilter, m.tipo)) return false;
     if(!demandaFiltroMatch(classificacaoFilter, m.classificacao)) return false;
     if(!demandaFiltroMatch(respDevFilter, m.responsavelDesenvolvimentoId)) return false;
     if(!demandaFiltroMatch(prioridadeFilter, m.prioridade)) return false;
     return true;
-  }), [merged, respFilter, mesFinalizacaoFilter, mesPlanningFilter, clienteFilter, tipoFilter, classificacaoFilter, respDevFilter, prioridadeFilter, excluirStatusMeta]);
+  }), [merged, respFilter, mesFinalizacaoFilter, mesPlanningFilter, clienteFilter, concluidoFilter, tipoFilter, classificacaoFilter, respDevFilter, prioridadeFilter, excluirStatusMeta]);
 
   const filtered = useMemo(() => merged.filter(m => {
     if(!statusFilter.has(m.status)) return false;
@@ -13419,16 +13423,17 @@ function DemandasPage({data, actions}){
     }
     if(mesPlanningFilter.length && !mesPlanningFilter.map(String).includes(String(m.mesPlanning))) return false;
     if(!demandaFiltroMatch(clienteFilter, m.cliente)) return false;
+    if(concluidoFilter.length && !concluidoFilter.includes(m.concluidoEm ? 'sim' : 'nao')) return false;
     if(!demandaFiltroMatch(tipoFilter, m.tipo)) return false;
     if(!demandaFiltroMatch(classificacaoFilter, m.classificacao)) return false;
     if(!demandaFiltroMatch(respDevFilter, m.responsavelDesenvolvimentoId)) return false;
     if(!demandaFiltroMatch(prioridadeFilter, m.prioridade)) return false;
     return true;
-  }), [merged, statusFilter, respFilter, mesFinalizacaoFilter, mesPlanningFilter, clienteFilter, tipoFilter, classificacaoFilter, respDevFilter, prioridadeFilter, excluirStatusMeta]);
+  }), [merged, statusFilter, respFilter, mesFinalizacaoFilter, mesPlanningFilter, clienteFilter, concluidoFilter, tipoFilter, classificacaoFilter, respDevFilter, prioridadeFilter, excluirStatusMeta]);
 
-  const anyExtraFilterActive = (excluirStatusMeta ? 1 : 0) || mesFinalizacaoFilter.length || mesPlanningFilter.length || clienteFilter.length || tipoFilter.length || classificacaoFilter.length || respDevFilter.length || prioridadeFilter.length;
+  const anyExtraFilterActive = (excluirStatusMeta ? 1 : 0) || mesFinalizacaoFilter.length || mesPlanningFilter.length || clienteFilter.length || concluidoFilter.length || tipoFilter.length || classificacaoFilter.length || respDevFilter.length || prioridadeFilter.length;
   const clearExtraFilters = () => {
-    setExcluirStatusMeta(false); setMesFinalizacaoFilter([]); setMesPlanningFilter([]); setClienteFilter([]); setTipoFilter([]); setClassificacaoFilter([]); setRespDevFilter([]); setPrioridadeFilter([]);
+    setExcluirStatusMeta(false); setMesFinalizacaoFilter([]); setMesPlanningFilter([]); setClienteFilter([]); setConcluidoFilter([]); setTipoFilter([]); setClassificacaoFilter([]); setRespDevFilter([]); setPrioridadeFilter([]);
   };
 
   const byCliente = useMemo(() => {
@@ -13604,6 +13609,14 @@ function DemandasPage({data, actions}){
               value={clienteFilter}
               onChange={setClienteFilter}
               placeholder="Cliente"
+            />
+          </div>
+          <div className="filters-bar-ms">
+            <MultiSelect
+              options={[{id:'sim', label:'Sim'}, {id:'nao', label:'Não'}]}
+              value={concluidoFilter}
+              onChange={setConcluidoFilter}
+              placeholder="Data de conclusão?"
             />
           </div>
           <div className="filters-bar-ms">
