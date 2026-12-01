@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-02.2';
+const APP_BUILD_ID = '2026-12-02.3';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -13084,8 +13084,9 @@ function EntregaPorDataTabela({porDia, devNameById}){
 // é pintada, e uma última coluna "Prazo". Dentro de cada classificação os tickets ficam ordenados por prazo.
 // Usa a lista `filtered` (respeita todos os filtros da tela). Status fora das 12 colunas caem numa coluna
 // "Outros" (só aparece quando existe algum), pra nenhum ticket ficar sem marcação.
+const HIERARQUIA_STATUS_FINAIS = ['Resolvido', 'Fechado', 'Cancelado'];
 const HIERARQUIA_STATUS_COLUNAS = [
-  'Pré Análise', 'Em Análise Técnica', 'Lista de Priorização', 'Agendado Reunião com o Cliente', 'Em Aberto',
+  'Pré Análise', 'Em Análise Técnica', 'Lista de Priorização', 'Agendado Reunião com o Cliente', 'Aguardando retorno do cliente', 'Em Aberto',
   'Em Execução', 'Em Desenvolvimento', 'Em Desenvolvimento - Cliente', 'Aguardando Implantação', 'Resolvido', 'Fechado', 'Cancelado',
 ];
 const HIERARQUIA_STATUS_CORES = {
@@ -13135,18 +13136,20 @@ function HierarquiaStatusSection({filtered, devNameById}){
   }, [arvore, inicializado]);
 
   const temOutros = useMemo(() => filtered.some(m => hierarquiaStatusIndex(m.status) === -1), [filtered]);
-  const colunas = temOutros ? HIERARQUIA_STATUS_COLUNAS.concat(['Outros']) : HIERARQUIA_STATUS_COLUNAS;
+  // "Outros" (status fora da lista) fica logo antes de "Resolvido", separando os status em andamento dos finais.
+  const colunas = temOutros ? HIERARQUIA_STATUS_COLUNAS.flatMap(c => c === 'Resolvido' ? ['Outros', c] : [c]) : HIERARQUIA_STATUS_COLUNAS;
+  const colDe = (status) => { const i = hierarquiaStatusIndex(status); return colunas.indexOf(i === -1 ? 'Outros' : HIERARQUIA_STATUS_COLUNAS[i]); };
+  const sepE = (c) => c === 'Resolvido' ? {borderLeft:'2px solid var(--ink-soft)'} : {};
   const toggle = (k) => setAbertos(prev => { const n = new Set(prev); if(n.has(k)) n.delete(k); else n.add(k); return n; });
   const expandirTudo = () => { const n = new Set(); arvore.forEach(c => { n.add('c|' + c.cliente); c.classificacoes.forEach(k => n.add('k|' + c.cliente + '|' + k.classificacao)); }); setAbertos(n); };
   const recolherTudo = () => setAbertos(new Set());
 
   const contagem = (tickets) => {
     const arr = colunas.map(() => 0);
-    tickets.forEach(m => { const i = hierarquiaStatusIndex(m.status); arr[i === -1 ? HIERARQUIA_STATUS_COLUNAS.length : i]++; });
+    tickets.forEach(m => { arr[colDe(m.status)]++; });
     return arr;
   };
   const menorPrazo = (tickets) => tickets.map(m => m.prazo ? m.prazo.slice(0, 10) : null).filter(Boolean).sort()[0] || null;
-  const corDe = (idx) => idx >= HIERARQUIA_STATUS_COLUNAS.length ? '#8A8FA3' : HIERARQUIA_STATUS_CORES[HIERARQUIA_STATUS_COLUNAS[idx]];
 
   const thS = {padding:'8px 6px', fontSize:10.5, fontWeight:600, textAlign:'center', borderBottom:'1px solid var(--line)', background:'var(--bg)', minWidth:78, lineHeight:1.2, verticalAlign:'bottom'};
   const tdC = {padding:'4px 6px', textAlign:'center', borderBottom:'1px solid var(--line)', fontSize:12};
@@ -13158,7 +13161,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
       <div className="section-block-head" style={{padding:'18px 22px 0'}}>
         <div>
           <div className="section-block-title">Visão hierárquica por Status</div>
-          <div className="section-block-desc">Cliente › Classificação › Ticket. O status atual do ticket é marcado com X; as linhas de Cliente e Classificação mostram quantos tickets há em cada status. Tickets ordenados por prazo dentro de cada classificação. Respeita todos os filtros acima.</div>
+          <div className="section-block-desc">Cliente › Classificação › Ticket. O status atual do ticket é marcado com 1; as linhas de Cliente e Classificação mostram quantos tickets há em cada status. Tickets ordenados por prazo dentro de cada classificação. Respeita todos os filtros acima.</div>
         </div>
         <div style={{display:'flex', gap:8}}>
           <button type="button" className="btn btn-ghost btn-sm" onClick={expandirTudo}>Expandir tudo</button>
@@ -13170,7 +13173,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
           <thead>
             <tr>
               <th style={{...thS, textAlign:'left', position:'sticky', left:0, zIndex:2, minWidth:520}}>Cliente / Classificação / Ticket</th>
-              {colunas.map((c, i) => <th key={c} style={thS}>{c}</th>)}
+              {colunas.map((c, i) => <th key={c} style={{...thS, ...sepE(c), ...(HIERARQUIA_STATUS_FINAIS.includes(c) ? {background:'#D9F2D0', color:'#1F5F3A'} : {})}}>{c}</th>)}
               <th style={{...thS, minWidth:90}}>Prazo</th>
             </tr>
           </thead>
@@ -13187,7 +13190,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
                       <IconChevron className={"nav-caret" + (aberto ? ' open' : '')} width="12" height="12" style={{marginRight:6, verticalAlign:'middle'}}/>
                       {cli.cliente} <span style={{color:'var(--ink-soft)', fontWeight:500, fontSize:12}}>· {todos.length}</span>
                     </td>
-                    {cntC.map((n, i) => <td key={i} style={{...tdC, fontWeight:700, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
+                    {cntC.map((n, i) => <td key={i} style={{...tdC, ...sepE(colunas[i]), fontSize:14, fontWeight:700, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
                     <td style={{...tdC, color:'var(--ink-soft)'}}>{menorPrazo(todos) ? fmtDataAbertura(menorPrazo(todos)) : '—'}</td>
                   </tr>
                   {aberto && cli.classificacoes.map(cls => {
@@ -13201,12 +13204,12 @@ function HierarquiaStatusSection({filtered, devNameById}){
                             <IconChevron className={"nav-caret" + (abertoK ? ' open' : '')} width="11" height="11" style={{marginRight:6, verticalAlign:'middle'}}/>
                             {cls.classificacao} <span style={{color:'var(--ink-soft)', fontWeight:500, fontSize:12}}>· {cls.tickets.length}</span>
                           </td>
-                          {cntK.map((n, i) => <td key={i} style={{...tdC, fontWeight:600, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
+                          {cntK.map((n, i) => <td key={i} style={{...tdC, ...sepE(colunas[i]), fontSize:12.5, fontWeight:600, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
                           <td style={{...tdC, color:'var(--ink-soft)'}}>{menorPrazo(cls.tickets) ? fmtDataAbertura(menorPrazo(cls.tickets)) : '—'}</td>
                         </tr>
                         {abertoK && cls.tickets.map(m => {
                           const idx = hierarquiaStatusIndex(m.status);
-                          const col = idx === -1 ? HIERARQUIA_STATUS_COLUNAS.length : idx;
+                          const col = colDe(m.status);
                           const resp = (m.responsavelDesenvolvimentoId && devNameById[m.responsavelDesenvolvimentoId]) || m.responsavel || '';
                           const pc = HIERARQUIA_PRIORIDADE_CORES[m.prioridade];
                           return (
@@ -13220,8 +13223,8 @@ function HierarquiaStatusSection({filtered, devNameById}){
                                 <div style={{fontSize:12, color:'var(--ink-soft)', lineHeight:1.25, marginTop:2}}>{m.assunto || '(sem assunto)'}</div>
                               </td>
                               {colunas.map((c, i) => (
-                                <td key={c} style={{...tdC, fontWeight:700, padding:'2px 6px'}} title={i === col ? m.status : undefined}>
-                                  {i === col ? (idx === -1 ? <span style={{fontSize:10, fontWeight:600}}>{m.status}</span> : 'X') : null}
+                                <td key={c} style={{...tdC, ...sepE(c), fontSize:11, fontWeight:600, padding:'2px 6px'}} title={i === col ? m.status : undefined}>
+                                  {i === col ? (idx === -1 ? <span style={{fontSize:10, fontWeight:600}}>{m.status}</span> : '1') : null}
                                 </td>
                               ))}
                               <td style={{...tdC, color: m.atrasado ? 'var(--negative)' : 'var(--ink)', fontWeight: m.atrasado ? 600 : 400}}>{m.prazo ? fmtDataAbertura(m.prazo) : '—'}</td>
