@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-01.1';
+const APP_BUILD_ID = '2026-12-02.1';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -13079,6 +13079,168 @@ function EntregaPorDataTabela({porDia, devNameById}){
   );
 }
 
+// Pedido em 02/12/2026: nova view no fundo da tela de Demandas — tabela em hierarquia (Cliente > Classificação
+// > Ticket) com uma coluna por status do Movidesk (na ordem pedida), em que a coluna do status atual do ticket
+// é pintada, e uma última coluna "Prazo". Dentro de cada classificação os tickets ficam ordenados por prazo.
+// Usa a lista `filtered` (respeita todos os filtros da tela). Status fora das 12 colunas caem numa coluna
+// "Outros" (só aparece quando existe algum), pra nenhum ticket ficar sem marcação.
+const HIERARQUIA_STATUS_COLUNAS = [
+  'Pré Análise', 'Em Análise Técnica', 'Lista de Priorização', 'Agendado Reunião com o Cliente', 'Em Aberto',
+  'Em Execução', 'Em Desenvolvimento', 'Em Desenvolvimento - Cliente', 'Aguardando Implantação', 'Resolvido', 'Fechado', 'Cancelado',
+];
+const HIERARQUIA_STATUS_CORES = {
+  'Pré Análise': '#7C6FCB', 'Em Análise Técnica': '#5B4EA8', 'Lista de Priorização': '#2C8FA8',
+  'Agendado Reunião com o Cliente': '#2C5AA0', 'Em Aberto': '#1E3E70', 'Em Execução': '#B8862B',
+  'Em Desenvolvimento': '#D08A1E', 'Em Desenvolvimento - Cliente': '#C9702A', 'Aguardando Implantação': '#9A7B1E',
+  'Resolvido': '#1F8A70', 'Fechado': '#4F9D86', 'Cancelado': '#C4432B',
+};
+const HIERARQUIA_PRIORIDADE_CORES = {
+  'P0': {bg:'#FBEAE6', fg:'#C4432B'}, 'P1': {bg:'#F8EFDF', fg:'#B8862B'}, 'P2': {bg:'#E7EEF9', fg:'#1E3E70'},
+  'Despriorizado': {bg:'#EEF0F4', fg:'#5D6274'},
+};
+function hierarquiaStatusIndex(status){
+  const alvo = normalizeHeaderName(status);
+  const i = HIERARQUIA_STATUS_COLUNAS.findIndex(c => normalizeHeaderName(c) === alvo);
+  return i; // -1 = fora das 12 colunas
+}
+function HierarquiaStatusSection({filtered, devNameById}){
+  const [abertos, setAbertos] = useState(() => new Set());
+  const [inicializado, setInicializado] = useState(false);
+
+  const arvore = useMemo(() => {
+    const porCliente = {};
+    filtered.forEach(m => {
+      const cli = m.cliente || 'Sem cliente';
+      const cls = m.classificacao || 'Sem classificação';
+      ((porCliente[cli] = porCliente[cli] || {})[cls] = (porCliente[cli][cls] || [])).push(m);
+    });
+    const ordemCli = DEMANDAS_CLIENTES_ORDEM.concat(Object.keys(porCliente).filter(c => !DEMANDAS_CLIENTES_ORDEM.includes(c)).sort((a, b) => a.localeCompare(b, 'pt-BR')));
+    const prazoKey = m => (m.prazo ? m.prazo.slice(0, 10) : '9999-99-99');
+    return ordemCli.filter(c => porCliente[c]).map(cli => ({
+      cliente: cli,
+      classificacoes: Object.keys(porCliente[cli])
+        .sort((a, b) => (a === 'Sem classificação') - (b === 'Sem classificação') || a.localeCompare(b, 'pt-BR'))
+        .map(cls => ({
+          classificacao: cls,
+          tickets: porCliente[cli][cls].slice().sort((a, b) => prazoKey(a) < prazoKey(b) ? -1 : prazoKey(a) > prazoKey(b) ? 1 : String(a.numero).localeCompare(String(b.numero), 'pt-BR', {numeric: true})),
+        })),
+    }));
+  }, [filtered]);
+
+  // Por padrão os clientes já vêm expandidos (as classificações ficam recolhidas, pra tabela não virar uma parede de linhas).
+  useEffect(() => {
+    if(inicializado || !arvore.length) return;
+    setAbertos(new Set(arvore.map(n => 'c|' + n.cliente)));
+    setInicializado(true);
+  }, [arvore, inicializado]);
+
+  const temOutros = useMemo(() => filtered.some(m => hierarquiaStatusIndex(m.status) === -1), [filtered]);
+  const colunas = temOutros ? HIERARQUIA_STATUS_COLUNAS.concat(['Outros']) : HIERARQUIA_STATUS_COLUNAS;
+  const toggle = (k) => setAbertos(prev => { const n = new Set(prev); if(n.has(k)) n.delete(k); else n.add(k); return n; });
+  const expandirTudo = () => { const n = new Set(); arvore.forEach(c => { n.add('c|' + c.cliente); c.classificacoes.forEach(k => n.add('k|' + c.cliente + '|' + k.classificacao)); }); setAbertos(n); };
+  const recolherTudo = () => setAbertos(new Set());
+
+  const contagem = (tickets) => {
+    const arr = colunas.map(() => 0);
+    tickets.forEach(m => { const i = hierarquiaStatusIndex(m.status); arr[i === -1 ? HIERARQUIA_STATUS_COLUNAS.length : i]++; });
+    return arr;
+  };
+  const menorPrazo = (tickets) => tickets.map(m => m.prazo ? m.prazo.slice(0, 10) : null).filter(Boolean).sort()[0] || null;
+  const corDe = (idx) => idx >= HIERARQUIA_STATUS_COLUNAS.length ? '#8A8FA3' : HIERARQUIA_STATUS_CORES[HIERARQUIA_STATUS_COLUNAS[idx]];
+
+  const thS = {padding:'8px 6px', fontSize:10.5, fontWeight:600, textAlign:'center', borderBottom:'1px solid var(--line)', background:'var(--bg)', minWidth:78, lineHeight:1.2, verticalAlign:'bottom'};
+  const tdC = {padding:'4px 6px', textAlign:'center', borderBottom:'1px solid var(--line)', fontSize:12};
+  const firstTd = (pad) => ({padding:'6px 10px 6px ' + pad + 'px', borderBottom:'1px solid var(--line)', position:'sticky', left:0, background:'var(--surface)', zIndex:1, minWidth:340, maxWidth:460});
+
+  if(!filtered.length) return null;
+  return (
+    <div className="card" style={{marginTop:20}}>
+      <div className="section-block-head" style={{padding:'18px 22px 0'}}>
+        <div>
+          <div className="section-block-title">Visão hierárquica por Status</div>
+          <div className="section-block-desc">Cliente › Classificação › Ticket. A coluna do status atual do ticket é pintada; as linhas de Cliente e Classificação mostram quantos tickets há em cada status. Tickets ordenados por prazo dentro de cada classificação. Respeita todos os filtros acima.</div>
+        </div>
+        <div style={{display:'flex', gap:8}}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={expandirTudo}>Expandir tudo</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={recolherTudo}>Recolher tudo</button>
+        </div>
+      </div>
+      <div className="table-wrap" style={{overflowX:'auto'}}>
+        <table style={{borderCollapse:'collapse', width:'100%', minWidth: 340 + colunas.length * 78 + 100}}>
+          <thead>
+            <tr>
+              <th style={{...thS, textAlign:'left', position:'sticky', left:0, zIndex:2, minWidth:340}}>Cliente / Classificação / Ticket</th>
+              {colunas.map((c, i) => <th key={c} style={{...thS, borderTop:'3px solid ' + corDe(i)}}>{c}</th>)}
+              <th style={{...thS, minWidth:90}}>Prazo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {arvore.map(cli => {
+              const kc = 'c|' + cli.cliente;
+              const todos = [].concat(...cli.classificacoes.map(k => k.tickets));
+              const cntC = contagem(todos);
+              const aberto = abertos.has(kc);
+              return (
+                <React.Fragment key={kc}>
+                  <tr style={{cursor:'pointer', background:'var(--accent-soft)'}} onClick={() => toggle(kc)}>
+                    <td style={{...firstTd(10), background:'var(--accent-soft)', fontWeight:700}}>
+                      <IconChevron className={"nav-caret" + (aberto ? ' open' : '')} width="12" height="12" style={{marginRight:6, verticalAlign:'middle'}}/>
+                      {cli.cliente} <span style={{color:'var(--ink-soft)', fontWeight:500, fontSize:12}}>· {todos.length}</span>
+                    </td>
+                    {cntC.map((n, i) => <td key={i} style={{...tdC, fontWeight:700, color: n ? corDe(i) : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
+                    <td style={{...tdC, color:'var(--ink-soft)'}}>{menorPrazo(todos) ? fmtDataAbertura(menorPrazo(todos)) : '—'}</td>
+                  </tr>
+                  {aberto && cli.classificacoes.map(cls => {
+                    const kk = 'k|' + cli.cliente + '|' + cls.classificacao;
+                    const cntK = contagem(cls.tickets);
+                    const abertoK = abertos.has(kk);
+                    return (
+                      <React.Fragment key={kk}>
+                        <tr style={{cursor:'pointer'}} onClick={() => toggle(kk)}>
+                          <td style={{...firstTd(28), fontWeight:600}}>
+                            <IconChevron className={"nav-caret" + (abertoK ? ' open' : '')} width="11" height="11" style={{marginRight:6, verticalAlign:'middle'}}/>
+                            {cls.classificacao} <span style={{color:'var(--ink-soft)', fontWeight:500, fontSize:12}}>· {cls.tickets.length}</span>
+                          </td>
+                          {cntK.map((n, i) => <td key={i} style={{...tdC, fontWeight:600, color: n ? corDe(i) : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
+                          <td style={{...tdC, color:'var(--ink-soft)'}}>{menorPrazo(cls.tickets) ? fmtDataAbertura(menorPrazo(cls.tickets)) : '—'}</td>
+                        </tr>
+                        {abertoK && cls.tickets.map(m => {
+                          const idx = hierarquiaStatusIndex(m.status);
+                          const col = idx === -1 ? HIERARQUIA_STATUS_COLUNAS.length : idx;
+                          const resp = (m.responsavelDesenvolvimentoId && devNameById[m.responsavelDesenvolvimentoId]) || m.responsavel || '';
+                          const pc = HIERARQUIA_PRIORIDADE_CORES[m.prioridade];
+                          return (
+                            <tr key={m.numero}>
+                              <td style={firstTd(52)}>
+                                <div style={{display:'flex', alignItems:'center', gap:6, flexWrap:'wrap'}}>
+                                  <span style={{color:'var(--ink-soft)', fontSize:12}}>#{m.numero}</span>
+                                  <span style={{fontSize:12.5}}>{m.assunto || '(sem assunto)'}</span>
+                                  {resp && <span className="tag" title={m.responsavelDesenvolvimentoId ? 'Desenvolvedor alocado' : 'Responsável (atendimento)'}>{resp}</span>}
+                                  {m.prioridade && <span className="tag" title="Prioridade" style={pc ? {background:pc.bg, color:pc.fg, fontWeight:600} : undefined}>{m.prioridade}</span>}
+                                </div>
+                              </td>
+                              {colunas.map((c, i) => (
+                                <td key={c} style={{...tdC, background: i === col ? corDe(i) : 'transparent'}} title={i === col ? m.status : undefined}>
+                                  {i === col && idx === -1 ? <span style={{color:'#fff', fontSize:10}}>{m.status}</span> : null}
+                                </td>
+                              ))}
+                              <td style={{...tdC, color: m.atrasado ? 'var(--negative)' : 'var(--ink)', fontWeight: m.atrasado ? 600 : 400}}>{m.prazo ? fmtDataAbertura(m.prazo) : '—'}</td>
+                            </tr>
+                          );
+                        })}
+                      </React.Fragment>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 // Visão de "Entregas por Data": tickets com Prazo definido, agrupados por mês e depois por dia exato —
 // facilita enxergar rapidamente quais entregas estão próximas. Dentro de cada mês, os tickets ficam
 // segmentados em duas quebras (pedido em 28/08/2026): "Em Aberto" (tickets ainda não concluídos, pela
@@ -13686,6 +13848,8 @@ function DemandasPage({data, actions}){
       ))}
 
       <EntregasPorDataSection filtered={filtered} devNameById={devNameById}/>
+
+      <HierarquiaStatusSection filtered={filtered} devNameById={devNameById}/>
 
       {novoManualOpen && (
         <NovaDemandaManualModal
