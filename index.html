@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-02.3';
+const APP_BUILD_ID = '2026-12-02.4';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -12707,8 +12707,8 @@ const DEMANDAS_RESUMO_CAMPOS_DATA = [
 // Data Conclusão ou Data Prazo). Quando a métrica é "Média dias aberto", o seletor de data não se
 // aplica — o agrupamento segue sempre a mesma lógica de fim de mês civil da KPI "Média dias ticket
 // em aberto" (diasAbertoNoFimDoMes), por isso os pontos do gráfico passam a ser meses, não semanas.
-function DemandasResumoSection({filtered, filteredSemStatus, devTeam}){
-  const [metrica, setMetrica] = useState('tickets'); // 'tickets' | 'esforco' | 'dias-aberto'
+function DemandasResumoSection({filtered, filteredSemStatus, devTeam, metrica, setMetrica}){
+  // `metrica` ('tickets' | 'esforco' | 'dias-aberto') vem de DemandasPage (compartilhada com a tabela hierárquica no fundo da tela)
   const [campoData, setCampoData] = useState('abertoEm'); // 'abertoEm' | 'concluidoEm' | 'prazo'
 
   const isDiasAberto = metrica === 'dias-aberto';
@@ -13104,7 +13104,7 @@ function hierarquiaStatusIndex(status){
   const i = HIERARQUIA_STATUS_COLUNAS.findIndex(c => normalizeHeaderName(c) === alvo);
   return i; // -1 = fora das 12 colunas
 }
-function HierarquiaStatusSection({filtered, devNameById}){
+function HierarquiaStatusSection({filtered, devNameById, metrica}){
   const [abertos, setAbertos] = useState(() => new Set());
   const [inicializado, setInicializado] = useState(false);
 
@@ -13145,10 +13145,22 @@ function HierarquiaStatusSection({filtered, devNameById}){
   const recolherTudo = () => setAbertos(new Set());
 
   const contagem = (tickets) => {
-    const arr = colunas.map(() => 0);
-    tickets.forEach(m => { arr[colDe(m.status)]++; });
-    return arr;
+    // Tickets = contagem; Esforço = soma do esforço; Média dias em aberto = média de "dias em aberto" (null se não houver dado).
+    const grupos = colunas.map(() => []);
+    tickets.forEach(m => { grupos[colDe(m.status)].push(m); });
+    return grupos.map(g => {
+      if(!g.length) return null;
+      if(metrica === 'esforco') return g.reduce((a, m) => a + (Number(m.esforco) || 0), 0);
+      if(metrica === 'dias-aberto') return avgOf(g.map(m => m.diasEmAberto));
+      return g.length;
+    });
   };
+  const valorTicket = (m) => {
+    if(metrica === 'esforco') return (m.esforco === null || m.esforco === undefined) ? '—' : fmtNumber(m.esforco);
+    if(metrica === 'dias-aberto') return (m.diasEmAberto === null || m.diasEmAberto === undefined || isNaN(m.diasEmAberto)) ? '—' : fmtNumber(m.diasEmAberto);
+    return '1';
+  };
+  const metricaNome = metrica === 'esforco' ? 'Esforço (soma)' : metrica === 'dias-aberto' ? 'Média dias em aberto' : 'Tickets (contagem)';
   const menorPrazo = (tickets) => tickets.map(m => m.prazo ? m.prazo.slice(0, 10) : null).filter(Boolean).sort()[0] || null;
 
   const thS = {padding:'8px 6px', fontSize:10.5, fontWeight:600, textAlign:'center', borderBottom:'1px solid var(--line)', background:'var(--bg)', minWidth:78, lineHeight:1.2, verticalAlign:'bottom'};
@@ -13161,7 +13173,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
       <div className="section-block-head" style={{padding:'18px 22px 0'}}>
         <div>
           <div className="section-block-title">Visão hierárquica por Status</div>
-          <div className="section-block-desc">Cliente › Classificação › Ticket. O status atual do ticket é marcado com 1; as linhas de Cliente e Classificação mostram quantos tickets há em cada status. Tickets ordenados por prazo dentro de cada classificação. Respeita todos os filtros acima.</div>
+          <div className="section-block-desc">Cliente › Classificação › Ticket. O status atual do ticket é marcado com 1; as linhas de Cliente e Classificação consolidam cada status. Valor exibido: {metricaNome} — muda com a variável escolhida no topo da tela. Tickets ordenados por prazo dentro de cada classificação. Respeita todos os filtros acima.</div>
         </div>
         <div style={{display:'flex', gap:8}}>
           <button type="button" className="btn btn-ghost btn-sm" onClick={expandirTudo}>Expandir tudo</button>
@@ -13190,7 +13202,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
                       <IconChevron className={"nav-caret" + (aberto ? ' open' : '')} width="12" height="12" style={{marginRight:6, verticalAlign:'middle'}}/>
                       {cli.cliente} <span style={{color:'var(--ink-soft)', fontWeight:500, fontSize:12}}>· {todos.length}</span>
                     </td>
-                    {cntC.map((n, i) => <td key={i} style={{...tdC, ...sepE(colunas[i]), fontSize:14, fontWeight:700, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
+                    {cntC.map((n, i) => <td key={i} style={{...tdC, ...sepE(colunas[i]), fontSize:14, fontWeight:700, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{(n === null || n === undefined || (n === 0 && metrica === 'tickets')) ? '·' : fmtNumber(n)}</td>)}
                     <td style={{...tdC, color:'var(--ink-soft)'}}>{menorPrazo(todos) ? fmtDataAbertura(menorPrazo(todos)) : '—'}</td>
                   </tr>
                   {aberto && cli.classificacoes.map(cls => {
@@ -13204,7 +13216,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
                             <IconChevron className={"nav-caret" + (abertoK ? ' open' : '')} width="11" height="11" style={{marginRight:6, verticalAlign:'middle'}}/>
                             {cls.classificacao} <span style={{color:'var(--ink-soft)', fontWeight:500, fontSize:12}}>· {cls.tickets.length}</span>
                           </td>
-                          {cntK.map((n, i) => <td key={i} style={{...tdC, ...sepE(colunas[i]), fontSize:12.5, fontWeight:600, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{n || '·'}</td>)}
+                          {cntK.map((n, i) => <td key={i} style={{...tdC, ...sepE(colunas[i]), fontSize:12.5, fontWeight:600, color: n ? 'var(--ink)' : 'var(--ink-soft)', opacity: n ? 1 : 0.35}}>{(n === null || n === undefined || (n === 0 && metrica === 'tickets')) ? '·' : fmtNumber(n)}</td>)}
                           <td style={{...tdC, color:'var(--ink-soft)'}}>{menorPrazo(cls.tickets) ? fmtDataAbertura(menorPrazo(cls.tickets)) : '—'}</td>
                         </tr>
                         {abertoK && cls.tickets.map(m => {
@@ -13224,7 +13236,7 @@ function HierarquiaStatusSection({filtered, devNameById}){
                               </td>
                               {colunas.map((c, i) => (
                                 <td key={c} style={{...tdC, ...sepE(c), fontSize:11, fontWeight:600, padding:'2px 6px'}} title={i === col ? m.status : undefined}>
-                                  {i === col ? (idx === -1 ? <span style={{fontSize:10, fontWeight:600}}>{m.status}</span> : '1') : null}
+                                  {i === col ? (idx === -1 ? <span style={{fontSize:10, fontWeight:600}}>{m.status}</span> : valorTicket(m)) : null}
                                 </td>
                               ))}
                               <td style={{...tdC, color: m.atrasado ? 'var(--negative)' : 'var(--ink)', fontWeight: m.atrasado ? 600 : 400}}>{m.prazo ? fmtDataAbertura(m.prazo) : '—'}</td>
@@ -13333,6 +13345,7 @@ function EntregasPorDataSection({filtered, devNameById}){
 }
 
 function DemandasPage({data, actions}){
+  const [metricaTopo, setMetricaTopo] = useState('tickets'); // variável do topo: 'tickets' | 'esforco' | 'dias-aberto'
   const merged = useMemo(() => buildDemandasMerged(data.demandasCustom, data.demandasBase, data.demandasManuais), [data.demandasCustom, data.demandasBase, data.demandasManuais]);
   const devTeam = useMemo(() => (data.pessoas||[]).filter(p => p.area === 'Desenvolvimento' || p.area === 'Atendimento'), [data.pessoas]);
   const devNameById = useMemo(() => { const m={}; devTeam.forEach(p=>{ m[p.id]=p.nome; }); return m; }, [devTeam]);
@@ -13834,7 +13847,7 @@ function DemandasPage({data, actions}){
         </div>
       </div>
 
-      <DemandasResumoSection filtered={filtered} filteredSemStatus={filteredSemStatus} devTeam={devTeam}/>
+      <DemandasResumoSection filtered={filtered} filteredSemStatus={filteredSemStatus} devTeam={devTeam} metrica={metricaTopo} setMetrica={setMetricaTopo}/>
 
       {clientesComDados.length === 0 ? (
         <div className="card"><EmptyState icon={IconClipboard} title="Nenhuma demanda encontrada"
@@ -13852,7 +13865,7 @@ function DemandasPage({data, actions}){
 
       <EntregasPorDataSection filtered={filtered} devNameById={devNameById}/>
 
-      <HierarquiaStatusSection filtered={filtered} devNameById={devNameById}/>
+      <HierarquiaStatusSection filtered={filtered} devNameById={devNameById} metrica={metricaTopo}/>
 
       {novoManualOpen && (
         <NovaDemandaManualModal
