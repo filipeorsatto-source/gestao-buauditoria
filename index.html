@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-07.1';
+const APP_BUILD_ID = '2026-12-07.2';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -14492,6 +14492,7 @@ function ReportPage({data, actions}){
 // Pedido em 07/12/2026: nova aba "Rotina". Dados em data.rotinaAgenda (campo próprio, não mexe em `rotinas`):
 //   fixos: [{id, du, titulo}]   — regras recorrentes por dia útil (editáveis/excluíveis; se ausente, usa o padrão abaixo)
 //   extras: [{id, data:'YYYY-MM-DD', titulo}] — marcações avulsas em um dia específico
+//   ajustes: {'YYYY-MM': {idDoFixo: 'YYYY-MM-DD' | 'oculto'}} — personalização de UM mês (mover/ocultar uma marcação fixa); sem ajuste vale o DU base
 //   grade: {cliente: {reuniao: 'Seg'|'Ter'|'Qua'|'Qui'|'Sex'}} — dia da semana de cada reunião por cliente
 // Dia útil = segunda a sexta que não seja feriado nacional nem de São Paulo (estado/capital).
 const ROTINA_FIXOS_PADRAO = [
@@ -14582,6 +14583,25 @@ function RotinaMarcacaoModal({inicial, titulo, onClose, onSave, onDelete, extraC
   );
 }
 
+function RotinaAjusteMes({item, ym, ajuste, diaBase, onMove, onReset, onHide}){
+  const [novaData, setNovaData] = useState(typeof ajuste === 'string' && ajuste !== 'oculto' ? ajuste : (diaBase || ym + '-01'));
+  const [a, m] = ym.split('-');
+  const fim = new Date(Number(a), Number(m), 0).getDate();
+  const estado = ajuste === 'oculto' ? 'oculta neste mês' : (ajuste ? 'movida para ' + ajuste.slice(8) + '/' + ajuste.slice(5, 7) : 'no ' + item.du + 'º dia útil' + (diaBase ? ' (' + diaBase.slice(8) + '/' + diaBase.slice(5, 7) + ')' : ''));
+  return (
+    <div style={{background:'var(--bg)', border:'1px solid var(--line)', borderRadius:8, padding:'10px 12px', marginBottom:14}}>
+      <div style={{fontWeight:600, fontSize:13, marginBottom:2}}>Só neste mês ({m}/{a})</div>
+      <div className="hint" style={{marginBottom:8}}>Hoje: {estado}. Ajustar aqui não muda os outros meses. Dica: também dá pra arrastar a marcação direto no calendário.</div>
+      <div style={{display:'flex', gap:8, alignItems:'center', flexWrap:'wrap'}}>
+        <input className="input" type="date" style={{width:160}} min={ym + '-01'} max={ym + '-' + pad2(fim)} value={novaData} onChange={e => setNovaData(e.target.value)}/>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!novaData || novaData.slice(0, 7) !== ym} onClick={() => onMove(novaData)}>Mover para este dia</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onHide}>Ocultar neste mês</button>
+        {ajuste && <button type="button" className="btn btn-ghost btn-sm" onClick={onReset}>Voltar ao DU padrão</button>}
+      </div>
+    </div>
+  );
+}
+
 function RotinaPage({data, actions}){
   const hoje = new Date();
   const [ano, setAno] = useState(hoje.getFullYear());
@@ -14591,6 +14611,7 @@ function RotinaPage({data, actions}){
   const fixos = Array.isArray(agenda.fixos) ? agenda.fixos : ROTINA_FIXOS_PADRAO;
   const extras = Array.isArray(agenda.extras) ? agenda.extras : [];
   const grade = agenda.grade || {};
+  const ajustes = agenda.ajustes || {};
 
   const feriados = useMemo(() => rotinaFeriados(ano), [ano]);
   const {porData: duPorData, total: totalDU} = useMemo(() => rotinaDiasUteis(ano, mes, feriados), [ano, mes, feriados]);
@@ -14599,10 +14620,16 @@ function RotinaPage({data, actions}){
   const marcacoesPorData = useMemo(() => {
     const m = {};
     const push = (iso, o) => { (m[iso] = m[iso] || []).push(o); };
-    fixos.forEach(f => { const iso = dataPorDU[f.du]; if(iso) push(iso, {kind: 'fixo', item: f}); });
+    const ajMes = ajustes[ano + '-' + pad2(mes)] || {};
+    fixos.forEach(f => {
+      const aj = ajMes[f.id];
+      if(aj === 'oculto') return;
+      if(typeof aj === 'string' && aj.slice(0, 7) === ano + '-' + pad2(mes)) push(aj, {kind: 'fixo', item: f, movida: true});
+      else { const iso = dataPorDU[f.du]; if(iso) push(iso, {kind: 'fixo', item: f}); }
+    });
     extras.forEach(e => { if(e.data && e.data.slice(0, 7) === ano + '-' + pad2(mes)) push(e.data, {kind: 'extra', item: e}); });
     return m;
-  }, [fixos, extras, dataPorDU, ano, mes]);
+  }, [fixos, extras, ajustes, dataPorDU, ano, mes]);
 
   const mudarMes = (delta) => {
     let m = mes + delta, a = ano;
@@ -14627,6 +14654,24 @@ function RotinaPage({data, actions}){
 
   const salvarFixos = (fn, msg) => actions.rotinaAgendaMutate(base => ({...base, fixos: fn(Array.isArray(base.fixos) ? base.fixos : ROTINA_FIXOS_PADRAO)}), msg);
   const salvarExtras = (fn, msg) => actions.rotinaAgendaMutate(base => ({...base, extras: fn(Array.isArray(base.extras) ? base.extras : [])}), msg);
+  // Ajuste de UM mês: valor = 'YYYY-MM-DD' (mover), 'oculto' ou null (volta ao DU padrão)
+  const setAjusteMes = (idFixo, valor, msg) => {
+    const ym = ano + '-' + pad2(mes);
+    return actions.rotinaAgendaMutate(base => {
+      const aj = {...(base.ajustes || {})};
+      const doMes = {...(aj[ym] || {})};
+      if(valor) doMes[idFixo] = valor; else delete doMes[idFixo];
+      if(Object.keys(doMes).length) aj[ym] = doMes; else delete aj[ym];
+      return {...base, ajustes: aj};
+    }, msg || null);
+  };
+  const [arrastando, setArrastando] = useState(null);
+  const soltarEm = (iso) => {
+    if(!arrastando) return;
+    const f = arrastando; setArrastando(null);
+    const base = dataPorDU[f.du];
+    setAjusteMes(f.id, iso === base ? null : iso, iso === base ? 'Marcação voltou ao DU padrão' : 'Marcação movida só neste mês');
+  };
   const setGrade = (cliente, reuniao, valor) => actions.rotinaAgendaMutate(base => {
     const g = {...(base.grade || {})};
     const c = {...(g[cliente] || {})};
@@ -14645,7 +14690,7 @@ function RotinaPage({data, actions}){
         <div className="section-block-head">
           <div>
             <div className="section-block-title">Cronograma do mês</div>
-            <div className="section-block-desc">Feriados nacionais e de São Paulo marcados em vermelho. "DU" é o número do dia útil no mês ({totalDU} dias úteis em {mesNome}/{ano}). Clique em uma marcação para editar ou excluir; clique em um dia para adicionar uma marcação avulsa.</div>
+            <div className="section-block-desc">Feriados nacionais e de São Paulo marcados em vermelho. "DU" é o número do dia útil no mês ({totalDU} dias úteis em {mesNome}/{ano}). As marcações fixas seguem o DU base, mas dá pra ajustar mês a mês: arraste a marcação para outro dia (ou clique nela e escolha "Só neste mês"). Clique em um dia vazio para adicionar uma marcação avulsa.</div>
           </div>
           <div style={{display:'flex', gap:8, alignItems:'center'}}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => mudarMes(-1)}>‹</button>
@@ -14670,6 +14715,8 @@ function RotinaPage({data, actions}){
             return (
               <div key={idx}
                 onClick={iso ? () => setModal({tipo: 'novoExtra', iso}) : undefined}
+                onDragOver={iso && arrastando ? (e) => e.preventDefault() : undefined}
+                onDrop={iso && arrastando ? (e) => { e.preventDefault(); soltarEm(iso); } : undefined}
                 style={{minHeight:104, padding:'4px 6px 6px', borderRight: col < 6 ? cellBorder : 'none', borderBottom: idx < celulas.length - 7 ? cellBorder : 'none',
                   background: !d ? 'var(--bg)' : fer ? '#FBEAE6' : fimDeSemana ? 'var(--bg)' : 'var(--surface)', cursor: iso ? 'pointer' : 'default',
                   outline: iso === hojeIso ? '2px solid var(--accent)' : 'none', outlineOffset:-2}}>
@@ -14682,10 +14729,14 @@ function RotinaPage({data, actions}){
                     {fer && <div style={{fontSize:10.5, color:'var(--negative)', fontWeight:600, lineHeight:1.2, marginBottom:3}} title={fer.tipo}>{fer.nome}{fer.tipo !== 'Nacional' ? ' · ' + fer.tipo : ''}</div>}
                     {marcs.map(mk => (
                       <div key={mk.item.id}
+                        draggable={mk.kind === 'fixo'}
+                        onDragStart={mk.kind === 'fixo' ? (e) => { setArrastando(mk.item); try{ e.dataTransfer.setData('text/plain', mk.item.id); }catch(_){} } : undefined}
+                        onDragEnd={() => setArrastando(null)}
                         onClick={(e) => { e.stopPropagation(); setModal({tipo: mk.kind, item: mk.item}); }}
-                        title={mk.kind === 'fixo' ? 'Marcação fixa — ' + mk.item.du + 'º dia útil' : 'Marcação avulsa'}
+                        title={mk.kind === 'fixo' ? 'Marcação fixa — ' + mk.item.du + 'º dia útil' + (mk.movida ? ' (movida só neste mês)' : '') + '. Arraste para outro dia para ajustar este mês.' : 'Marcação avulsa'}
                         style={{fontSize:11, lineHeight:1.2, padding:'3px 6px', borderRadius:5, marginTop:2, cursor:'pointer', fontWeight:600,
-                          background: mk.kind === 'fixo' ? 'var(--accent-soft)' : '#F8EFDF', color: mk.kind === 'fixo' ? 'var(--accent-ink)' : '#8A6A1E'}}>{mk.item.titulo}</div>
+                          background: mk.kind === 'fixo' ? 'var(--accent-soft)' : '#F8EFDF', color: mk.kind === 'fixo' ? 'var(--accent-ink)' : '#8A6A1E',
+                          borderLeft: mk.movida ? '3px solid var(--accent)' : undefined}}>{mk.movida ? '↔ ' : ''}{mk.item.titulo}</div>
                     ))}
                   </>
                 )}
@@ -14750,7 +14801,11 @@ function RotinaPage({data, actions}){
       )}
       {modal && modal.tipo === 'fixo' && (
         <RotinaMarcacaoModal inicial={modal.item} titulo="Editar marcação fixa" onClose={fecha}
-          deleteLabel="Excluir marcação"
+          extraCampos={<RotinaAjusteMes item={modal.item} ym={ano + '-' + pad2(mes)} ajuste={ajustes[ano + '-' + pad2(mes)] && ajustes[ano + '-' + pad2(mes)][modal.item.id]} diaBase={dataPorDU[modal.item.du]}
+            onMove={(iso) => { setAjusteMes(modal.item.id, iso === dataPorDU[modal.item.du] ? null : iso, 'Marcação ajustada só neste mês'); fecha(); }}
+            onHide={() => { setAjusteMes(modal.item.id, 'oculto', 'Marcação oculta neste mês'); fecha(); }}
+            onReset={() => { setAjusteMes(modal.item.id, null, 'Marcação voltou ao DU padrão'); fecha(); }}/>}
+          deleteLabel="Excluir marcação (todos os meses)"
           onDelete={() => { salvarFixos(l => l.filter(f => f.id !== modal.item.id), 'Marcação excluída'); fecha(); }}
           onSave={({titulo, du}) => { salvarFixos(l => l.map(f => f.id === modal.item.id ? {...f, titulo, du} : f), 'Marcação atualizada'); fecha(); }}/>
       )}
