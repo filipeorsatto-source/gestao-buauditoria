@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-02.4';
+const APP_BUILD_ID = '2026-12-07.1';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -4826,6 +4826,16 @@ function Sidebar({route, setRoute}){
         >
           <IconInbox className="nav-icon"/>
           <span>Report</span>
+        </div>
+      </div>
+
+      <div className="nav-group">
+        <div
+          className={"nav-item" + (route.section === 'rotina' ? ' active' : '')}
+          onClick={() => setRoute({section: 'rotina'})}
+        >
+          <IconClock className="nav-icon"/>
+          <span>Rotina</span>
         </div>
       </div>
 
@@ -14476,6 +14486,287 @@ function ReportPage({data, actions}){
 /* ---------------------------------------------------------------
    APP ROOT
 --------------------------------------------------------------- */
+/* ---------------------------------------------------------------
+   ROTINA — cronograma do mês (feriados + marcações por dia útil) e grade semanal de reuniões
+--------------------------------------------------------------- */
+// Pedido em 07/12/2026: nova aba "Rotina". Dados em data.rotinaAgenda (campo próprio, não mexe em `rotinas`):
+//   fixos: [{id, du, titulo}]   — regras recorrentes por dia útil (editáveis/excluíveis; se ausente, usa o padrão abaixo)
+//   extras: [{id, data:'YYYY-MM-DD', titulo}] — marcações avulsas em um dia específico
+//   grade: {cliente: {reuniao: 'Seg'|'Ter'|'Qua'|'Qui'|'Sex'}} — dia da semana de cada reunião por cliente
+// Dia útil = segunda a sexta que não seja feriado nacional nem de São Paulo (estado/capital).
+const ROTINA_FIXOS_PADRAO = [
+  {id: 'fx-planning-tech', du: 1, titulo: 'Planning Tech'},
+  {id: 'fx-roadmap-mensal', du: 2, titulo: 'Roadmap Mensal'},
+  {id: 'fx-closing-bu', du: 3, titulo: 'Closing BU Auditoria'},
+  {id: 'fx-prazos', du: 5, titulo: 'Prazos'},
+  {id: 'fx-prio-deployment', du: 15, titulo: 'Priorizações Deployment'},
+];
+const ROTINA_CLIENTES = ['Sírio SP', 'Sírio BSB', 'HAOC', 'AC Camargo', 'Einstein SP', 'Einstein GO', 'HCOR'];
+const ROTINA_REUNIOES = ['Envio Report', 'Weekly Interna', 'Status Report', 'Auditoria', 'Tecnologia'];
+const ROTINA_DIAS_SEMANA = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex'];
+const ROTINA_DOW_LABELS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+
+function rotinaIso(y, m, d){ return y + '-' + pad2(m) + '-' + pad2(d); }
+function rotinaPascoa(ano){
+  // Algoritmo anônimo gregoriano (Meeus/Jones/Butcher)
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, mm = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * mm + 114) / 31), dia = ((h + l - 7 * mm + 114) % 31) + 1;
+  return new Date(ano, mes - 1, dia);
+}
+function rotinaFeriados(ano){
+  const mapa = {};
+  const add = (dt, nome, tipo) => { mapa[rotinaIso(dt.getFullYear(), dt.getMonth() + 1, dt.getDate())] = {nome, tipo}; };
+  const fixo = (m, d, nome, tipo) => add(new Date(ano, m - 1, d), nome, tipo || 'Nacional');
+  const pascoa = rotinaPascoa(ano);
+  const rel = (dias) => new Date(pascoa.getFullYear(), pascoa.getMonth(), pascoa.getDate() + dias);
+  fixo(1, 1, 'Confraternização Universal');
+  fixo(1, 25, 'Aniversário de São Paulo', 'São Paulo');
+  add(rel(-48), 'Carnaval (segunda)', 'Ponto facultativo');
+  add(rel(-47), 'Carnaval (terça)', 'Ponto facultativo');
+  add(rel(-2), 'Sexta-feira Santa');
+  fixo(4, 21, 'Tiradentes');
+  fixo(5, 1, 'Dia do Trabalho');
+  add(rel(60), 'Corpus Christi', 'Ponto facultativo');
+  fixo(7, 9, 'Revolução Constitucionalista', 'São Paulo');
+  fixo(9, 7, 'Independência do Brasil');
+  fixo(10, 12, 'Nossa Sra. Aparecida');
+  fixo(11, 2, 'Finados');
+  fixo(11, 15, 'Proclamação da República');
+  fixo(11, 20, 'Consciência Negra');
+  fixo(12, 25, 'Natal');
+  return mapa;
+}
+// Dia útil -> data do mês (ex.: {1:'2026-12-01', 2:'2026-12-02', ...}) e o inverso (data -> nº do dia útil)
+function rotinaDiasUteis(ano, mes, feriados){
+  const porData = {}; let n = 0;
+  const total = new Date(ano, mes, 0).getDate();
+  for(let d = 1; d <= total; d++){
+    const dow = new Date(ano, mes - 1, d).getDay();
+    const iso = rotinaIso(ano, mes, d);
+    if(dow === 0 || dow === 6 || feriados[iso]) continue;
+    porData[iso] = ++n;
+  }
+  return {porData, total: n};
+}
+
+function RotinaMarcacaoModal({inicial, titulo, onClose, onSave, onDelete, extraCampos, deleteLabel}){
+  const [txt, setTxt] = useState(inicial.titulo || '');
+  const [du, setDu] = useState(inicial.du !== undefined ? String(inicial.du) : '');
+  const ehFixo = inicial.du !== undefined;
+  const canSave = txt.trim() && (!ehFixo || (Number(du) >= 1 && Number(du) <= 23));
+  return (
+    <Modal title={titulo} onClose={onClose} width="460px" footer={
+      <>
+        {onDelete && <button className="btn btn-danger" style={{marginRight:'auto'}} onClick={onDelete}>{deleteLabel || 'Excluir'}</button>}
+        <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" disabled={!canSave} style={!canSave ? {opacity:0.5, cursor:'not-allowed'} : undefined}
+          onClick={() => onSave({titulo: txt.trim(), du: ehFixo ? Number(du) : undefined})}>Salvar</button>
+      </>
+    }>
+      {extraCampos}
+      <div className="field">
+        <label>Nome da marcação<span className="required-mark">*</span></label>
+        <input className="input" value={txt} onChange={e => setTxt(e.target.value)} autoFocus/>
+      </div>
+      {ehFixo && (
+        <div className="field">
+          <label>Dia útil do mês (1 a 23)<span className="required-mark">*</span></label>
+          <input className="input" type="number" min="1" max="23" value={du} onChange={e => setDu(e.target.value)}/>
+          <div className="hint">Vale para todos os meses: a marcação cai sempre neste dia útil.</div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function RotinaPage({data, actions}){
+  const hoje = new Date();
+  const [ano, setAno] = useState(hoje.getFullYear());
+  const [mes, setMes] = useState(hoje.getMonth() + 1);
+  const [modal, setModal] = useState(null); // {tipo:'fixo'|'extra'|'novoFixo'|'novoExtra', item?, iso?}
+  const agenda = data.rotinaAgenda || {};
+  const fixos = Array.isArray(agenda.fixos) ? agenda.fixos : ROTINA_FIXOS_PADRAO;
+  const extras = Array.isArray(agenda.extras) ? agenda.extras : [];
+  const grade = agenda.grade || {};
+
+  const feriados = useMemo(() => rotinaFeriados(ano), [ano]);
+  const {porData: duPorData, total: totalDU} = useMemo(() => rotinaDiasUteis(ano, mes, feriados), [ano, mes, feriados]);
+  const dataPorDU = useMemo(() => { const m = {}; Object.keys(duPorData).forEach(iso => { m[duPorData[iso]] = iso; }); return m; }, [duPorData]);
+
+  const marcacoesPorData = useMemo(() => {
+    const m = {};
+    const push = (iso, o) => { (m[iso] = m[iso] || []).push(o); };
+    fixos.forEach(f => { const iso = dataPorDU[f.du]; if(iso) push(iso, {kind: 'fixo', item: f}); });
+    extras.forEach(e => { if(e.data && e.data.slice(0, 7) === ano + '-' + pad2(mes)) push(e.data, {kind: 'extra', item: e}); });
+    return m;
+  }, [fixos, extras, dataPorDU, ano, mes]);
+
+  const mudarMes = (delta) => {
+    let m = mes + delta, a = ano;
+    if(m < 1){ m = 12; a--; } else if(m > 12){ m = 1; a++; }
+    setMes(m); setAno(a);
+  };
+
+  // Células do calendário: semana começa na segunda
+  const celulas = useMemo(() => {
+    const primeiroDow = (new Date(ano, mes - 1, 1).getDay() + 6) % 7; // 0 = segunda
+    const total = new Date(ano, mes, 0).getDate();
+    const arr = [];
+    for(let i = 0; i < primeiroDow; i++) arr.push(null);
+    for(let d = 1; d <= total; d++) arr.push(d);
+    while(arr.length % 7) arr.push(null);
+    return arr;
+  }, [ano, mes]);
+
+  const mesNome = (MONTHS.find(x => x.n === mes) || {}).label || mes;
+  const hojeIso = rotinaIso(hoje.getFullYear(), hoje.getMonth() + 1, hoje.getDate());
+  const feriadosDoMes = Object.keys(feriados).filter(iso => iso.slice(0, 7) === ano + '-' + pad2(mes)).sort();
+
+  const salvarFixos = (fn, msg) => actions.rotinaAgendaMutate(base => ({...base, fixos: fn(Array.isArray(base.fixos) ? base.fixos : ROTINA_FIXOS_PADRAO)}), msg);
+  const salvarExtras = (fn, msg) => actions.rotinaAgendaMutate(base => ({...base, extras: fn(Array.isArray(base.extras) ? base.extras : [])}), msg);
+  const setGrade = (cliente, reuniao, valor) => actions.rotinaAgendaMutate(base => {
+    const g = {...(base.grade || {})};
+    const c = {...(g[cliente] || {})};
+    if(valor) c[reuniao] = valor; else delete c[reuniao];
+    g[cliente] = c;
+    return {...base, grade: g};
+  }, null);
+
+  const fecha = () => setModal(null);
+  const novoId = () => 'rt-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  const cellBorder = '1px solid var(--line)';
+  return (
+    <div>
+      <div className="card" style={{padding:'18px 22px'}}>
+        <div className="section-block-head">
+          <div>
+            <div className="section-block-title">Cronograma do mês</div>
+            <div className="section-block-desc">Feriados nacionais e de São Paulo marcados em vermelho. "DU" é o número do dia útil no mês ({totalDU} dias úteis em {mesNome}/{ano}). Clique em uma marcação para editar ou excluir; clique em um dia para adicionar uma marcação avulsa.</div>
+          </div>
+          <div style={{display:'flex', gap:8, alignItems:'center'}}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => mudarMes(-1)}>‹</button>
+            <div style={{minWidth:130, textAlign:'center', fontWeight:600}}>{mesNome} {ano}</div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => mudarMes(1)}>›</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setAno(hoje.getFullYear()); setMes(hoje.getMonth() + 1); }}>Hoje</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModal({tipo: 'novoFixo'})}><IconPlus width="14" height="14"/>Marcação fixa (DU)</button>
+          </div>
+        </div>
+
+        <div style={{display:'grid', gridTemplateColumns:'repeat(7, minmax(0, 1fr))', border: cellBorder, borderRadius:8, overflow:'hidden'}}>
+          {ROTINA_DOW_LABELS.map((l, i) => (
+            <div key={l} style={{padding:'6px 8px', fontSize:11, fontWeight:600, textAlign:'center', background:'var(--bg)', borderBottom: cellBorder, borderRight: i < 6 ? cellBorder : 'none', color: i >= 5 ? 'var(--ink-soft)' : 'var(--ink)'}}>{l}</div>
+          ))}
+          {celulas.map((d, idx) => {
+            const col = idx % 7;
+            const iso = d ? rotinaIso(ano, mes, d) : null;
+            const fer = iso ? feriados[iso] : null;
+            const du = iso ? duPorData[iso] : null;
+            const fimDeSemana = col >= 5;
+            const marcs = (iso && marcacoesPorData[iso]) || [];
+            return (
+              <div key={idx}
+                onClick={iso ? () => setModal({tipo: 'novoExtra', iso}) : undefined}
+                style={{minHeight:104, padding:'4px 6px 6px', borderRight: col < 6 ? cellBorder : 'none', borderBottom: idx < celulas.length - 7 ? cellBorder : 'none',
+                  background: !d ? 'var(--bg)' : fer ? '#FBEAE6' : fimDeSemana ? 'var(--bg)' : 'var(--surface)', cursor: iso ? 'pointer' : 'default',
+                  outline: iso === hojeIso ? '2px solid var(--accent)' : 'none', outlineOffset:-2}}>
+                {d && (
+                  <>
+                    <div style={{display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:3}}>
+                      <span style={{fontSize:13, fontWeight: iso === hojeIso ? 700 : 600, color: fer ? 'var(--negative)' : 'var(--ink)'}}>{d}</span>
+                      {du && <span style={{fontSize:10, color:'var(--ink-soft)'}} title="Dia útil do mês">{du}º DU</span>}
+                    </div>
+                    {fer && <div style={{fontSize:10.5, color:'var(--negative)', fontWeight:600, lineHeight:1.2, marginBottom:3}} title={fer.tipo}>{fer.nome}{fer.tipo !== 'Nacional' ? ' · ' + fer.tipo : ''}</div>}
+                    {marcs.map(mk => (
+                      <div key={mk.item.id}
+                        onClick={(e) => { e.stopPropagation(); setModal({tipo: mk.kind, item: mk.item}); }}
+                        title={mk.kind === 'fixo' ? 'Marcação fixa — ' + mk.item.du + 'º dia útil' : 'Marcação avulsa'}
+                        style={{fontSize:11, lineHeight:1.2, padding:'3px 6px', borderRadius:5, marginTop:2, cursor:'pointer', fontWeight:600,
+                          background: mk.kind === 'fixo' ? 'var(--accent-soft)' : '#F8EFDF', color: mk.kind === 'fixo' ? 'var(--accent-ink)' : '#8A6A1E'}}>{mk.item.titulo}</div>
+                    ))}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div style={{marginTop:12, display:'flex', flexWrap:'wrap', gap:'6px 18px', fontSize:12, color:'var(--ink-soft)'}}>
+          <span><b style={{color:'var(--accent-ink)'}}>■</b> Marcação fixa (por dia útil)</span>
+          <span><b style={{color:'#8A6A1E'}}>■</b> Marcação avulsa</span>
+          <span><b style={{color:'var(--negative)'}}>■</b> Feriado</span>
+        </div>
+        {feriadosDoMes.length > 0 && (
+          <div style={{marginTop:8, fontSize:12, color:'var(--ink-soft)'}}>
+            Feriados do mês: {feriadosDoMes.map(iso => iso.slice(8) + '/' + iso.slice(5, 7) + ' ' + feriados[iso].nome + (feriados[iso].tipo === 'Ponto facultativo' ? ' (ponto facultativo — conta como dia não útil)' : '')).join(' · ')}
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{padding:'18px 22px', marginTop:20}}>
+        <div className="section-block-head">
+          <div>
+            <div className="section-block-title">Dia da semana das reuniões por cliente</div>
+            <div className="section-block-desc">Preencha em que dia da semana acontece cada reunião de cada cliente. Salva automaticamente.</div>
+          </div>
+        </div>
+        <div className="table-wrap" style={{overflowX:'auto'}}>
+          <table style={{borderCollapse:'collapse', width:'100%', minWidth: 160 + ROTINA_CLIENTES.length * 110}}>
+            <thead>
+              <tr>
+                <th style={{textAlign:'left', padding:'8px 10px', fontSize:12, background:'var(--bg)', borderBottom: cellBorder}}>Reunião</th>
+                {ROTINA_CLIENTES.map(c => <th key={c} style={{padding:'8px 6px', fontSize:12, textAlign:'center', background:'var(--bg)', borderBottom: cellBorder}}>{c}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {ROTINA_REUNIOES.map(r => (
+                <tr key={r}>
+                  <td style={{padding:'6px 10px', fontWeight:600, fontSize:13, borderBottom: cellBorder}}>{r}</td>
+                  {ROTINA_CLIENTES.map(c => {
+                    const v = (grade[c] || {})[r] || '';
+                    return (
+                      <td key={c} style={{padding:'4px 6px', textAlign:'center', borderBottom: cellBorder}}>
+                        <select className="input" value={v} onChange={e => setGrade(c, r, e.target.value)}
+                          style={{padding:'4px 6px', fontSize:12.5, textAlign:'center', fontWeight: v ? 600 : 400, minWidth:72, background: v ? 'var(--accent-soft)' : undefined}}>
+                          <option value="">—</option>
+                          {ROTINA_DIAS_SEMANA.map(dw => <option key={dw} value={dw}>{dw}</option>)}
+                        </select>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {modal && modal.tipo === 'novoFixo' && (
+        <RotinaMarcacaoModal inicial={{titulo: '', du: 1}} titulo="Nova marcação fixa" onClose={fecha}
+          onSave={({titulo, du}) => { salvarFixos(l => l.concat([{id: novoId(), du, titulo}]), 'Marcação criada'); fecha(); }}/>
+      )}
+      {modal && modal.tipo === 'fixo' && (
+        <RotinaMarcacaoModal inicial={modal.item} titulo="Editar marcação fixa" onClose={fecha}
+          deleteLabel="Excluir marcação"
+          onDelete={() => { salvarFixos(l => l.filter(f => f.id !== modal.item.id), 'Marcação excluída'); fecha(); }}
+          onSave={({titulo, du}) => { salvarFixos(l => l.map(f => f.id === modal.item.id ? {...f, titulo, du} : f), 'Marcação atualizada'); fecha(); }}/>
+      )}
+      {modal && modal.tipo === 'novoExtra' && (
+        <RotinaMarcacaoModal inicial={{titulo: ''}} titulo={'Nova marcação em ' + modal.iso.slice(8) + '/' + modal.iso.slice(5, 7)} onClose={fecha}
+          onSave={({titulo}) => { salvarExtras(l => l.concat([{id: novoId(), data: modal.iso, titulo}]), 'Marcação criada'); fecha(); }}/>
+      )}
+      {modal && modal.tipo === 'extra' && (
+        <RotinaMarcacaoModal inicial={modal.item} titulo="Editar marcação avulsa" onClose={fecha}
+          onDelete={() => { salvarExtras(l => l.filter(e => e.id !== modal.item.id), 'Marcação excluída'); fecha(); }}
+          onSave={({titulo}) => { salvarExtras(l => l.map(e => e.id === modal.item.id ? {...e, titulo} : e), 'Marcação atualizada'); fecha(); }}/>
+      )}
+    </div>
+  );
+}
+
 const SECTION_META = {
   overview: {title:'Organograma', eyebrow:'Visão geral do time'},
   roles: {title:'Papéis e Responsabilidades', eyebrow:'Organização de funções'},
@@ -14483,6 +14774,7 @@ const SECTION_META = {
   tracking: {title:'Acompanhamento de Metas', eyebrow:'Realizado vs. budget'},
   demandas: {title:'Demandas', eyebrow:'Tickets Movidesk por cliente'},
   report: {title:'Report', eyebrow:'Histórico de registros por cliente'},
+  rotina: {title:'Rotina', eyebrow:'Cronograma do mês e reuniões'},
 };
 
 const ALLOWED_EMAIL_DOMAIN = '@rivio.com.br';
@@ -14804,6 +15096,11 @@ function App(){
   }, [push]);
 
   const actions = useMemo(() => ({
+    // Rotina (cronograma + grade de reuniões): `fn` recebe o valor mais recente de rotinaAgenda no SERVIDOR e devolve o novo
+    rotinaAgendaMutate: (fn, msg) => {
+      const aplicar = (base) => fn(base || {});
+      return mutateTopLevelFieldGranular('rotinaAgenda', d => ({...d, rotinaAgenda: aplicar(d.rotinaAgenda)}), aplicar, msg || null);
+    },
     // pessoas
     //
     // ACHADO AO VIVO (27/08/2026, mesma causa raiz do CSAT/metas): todas as ações abaixo usavam mutate()
@@ -15710,6 +16007,7 @@ function App(){
           {route.section === 'tracking' && (route.indicator ? <TrackingPage slug={route.indicator} financeiro={data.financeiro} upsellScore={data.upsellScore} clientes={data.clientes} actions={actions} data={data}/> : <TrackingIndexPage data={data}/>)}
           {route.section === 'demandas' && <DemandasPage data={data} actions={actions}/>}
           {route.section === 'report' && <ReportPage data={data} actions={actions}/>}
+          {route.section === 'rotina' && <RotinaPage data={data} actions={actions}/>}
         </div>
       </div>
       <ToastStack toasts={toasts}/>
