@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-17.2';
+const APP_BUILD_ID = '2026-12-18.1';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -14929,6 +14929,18 @@ function peParseValor(txt){
 }
 function peData(iso){ return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '—'; }
 function peHojeIso(){ const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+// Agrupamento por Iniciativa (camada entre Meta e Ação): a iniciativa é só um nome guardado em cada ação (a.iniciativa);
+// não há cadastro separado — as iniciativas de uma meta são os nomes distintos usados nas suas ações. Ações sem nome ficam em '' (sem iniciativa).
+function peAgrupar(lista){
+  const mapa = {}; const ordem = [];
+  (lista || []).forEach(a => { const k = (a.iniciativa || '').trim(); if(!(k in mapa)){ mapa[k] = []; ordem.push(k); } mapa[k].push(a); });
+  const dt = (g) => g.reduce((m, a) => { const d = a.inicio || a.prazo || '9999'; return d < m ? d : m; }, '9999');
+  return ordem.map(k => ({nome: k, acoes: mapa[k]})).sort((x, y) => (x.nome === '' ? 1 : 0) - (y.nome === '' ? 1 : 0) || dt(x.acoes).localeCompare(dt(y.acoes)));
+}
+function peNomesIniciativas(acoes, metaId){
+  return peAgrupar((acoes || []).filter(a => a.metaId === metaId)).map(g => g.nome).filter(Boolean);
+}
+function peProgressoLista(l){ return l.length ? Math.round(100 * l.filter(a => a.status === 'Concluída').length / l.length) : 0; }
 function peNovoId(){ return 'pe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 // Campo de valor em R$ que só grava ao sair do campo (evita salvar a cada tecla)
@@ -14982,8 +14994,12 @@ function PeMetaModal({inicial, onClose, onSave, onDelete}){
   );
 }
 
-function PeAcaoModal({inicial, metas, pessoas, onClose, onSave, onDelete}){
+function PeAcaoModal({inicial, metas, pessoas, acoes, onClose, onSave, onDelete}){
   const [metaId, setMetaId] = useState(inicial.metaId || (metas[0] && metas[0].id) || '');
+  const nomesIni = peNomesIniciativas(acoes, metaId);
+  const [iniSel, setIniSel] = useState(inicial.iniciativa || '');   // '' = sem iniciativa | nome existente | '__nova__'
+  const [iniNova, setIniNova] = useState('');
+  const iniSelValida = iniSel === '' || iniSel === '__nova__' || nomesIni.indexOf(iniSel) !== -1 || iniSel === (inicial.iniciativa || '');
   const [titulo, setTitulo] = useState(inicial.titulo || '');
   const [respId, setRespId] = useState(inicial.responsavelId || '');
   const [inicio, setInicio] = useState(inicial.inicio || '');
@@ -14992,7 +15008,7 @@ function PeAcaoModal({inicial, metas, pessoas, onClose, onSave, onDelete}){
   const [obs, setObs] = useState(inicial.obs || '');
   const lista = (pessoas || []).slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   const respOrfao = inicial.responsavelId && !lista.some(p => p.id === inicial.responsavelId);
-  const ok = titulo.trim() && metaId && prazo && (!inicio || inicio <= prazo);
+  const ok = titulo.trim() && metaId && prazo && (!inicio || inicio <= prazo) && (iniSel !== '__nova__' || iniNova.trim());
   return (
     <Modal title={inicial.id ? 'Editar ação' : 'Nova ação'} onClose={onClose} width="520px" footer={
       <>
@@ -15001,15 +15017,27 @@ function PeAcaoModal({inicial, metas, pessoas, onClose, onSave, onDelete}){
         <button className="btn btn-primary" disabled={!ok} style={!ok ? {opacity:0.5, cursor:'not-allowed'} : undefined}
           onClick={() => {
             const p = lista.find(x => x.id === respId);
-            onSave({metaId, titulo: titulo.trim(), responsavelId: respId, responsavelNome: p ? p.nome : (respId === inicial.responsavelId ? (inicial.responsavelNome || '') : ''), inicio, prazo, status, obs: obs.trim()});
+            onSave({metaId, titulo: titulo.trim(), responsavelId: respId, responsavelNome: p ? p.nome : (respId === inicial.responsavelId ? (inicial.responsavelNome || '') : ''), inicio, prazo, status, obs: obs.trim(),
+              iniciativa: (() => { const nome = iniSel === '__nova__' ? iniNova.trim() : (iniSelValida ? iniSel : ''); const igual = nomesIni.find(n => n.toLowerCase() === nome.toLowerCase()); return igual || nome; })()});
           }}>Salvar</button>
       </>
     }>
       <div className="field">
         <label>Meta<span className="required-mark">*</span></label>
-        <select className="select" value={metaId} onChange={e => setMetaId(e.target.value)}>
+        <select className="select" value={metaId} onChange={e => { setMetaId(e.target.value); if(iniSel !== '__nova__') setIniSel(''); }}>
           {metas.map(m => <option key={m.id} value={m.id}>{m.nome} (até {peData(m.prazo)})</option>)}
         </select>
+      </div>
+      <div className="field">
+        <label>Iniciativa</label>
+        <select className="select" value={iniSelValida ? iniSel : ''} onChange={e => setIniSel(e.target.value)}>
+          <option value="">— Sem iniciativa —</option>
+          {nomesIni.map(n => <option key={n} value={n}>{n}</option>)}
+          {inicial.iniciativa && nomesIni.indexOf(inicial.iniciativa) === -1 && metaId === inicial.metaId && <option value={inicial.iniciativa}>{inicial.iniciativa}</option>}
+          <option value="__nova__">+ Nova iniciativa…</option>
+        </select>
+        {iniSel === '__nova__' && <input className="input" style={{marginTop:8}} value={iniNova} onChange={e => setIniNova(e.target.value)} placeholder="Nome da nova iniciativa" autoFocus/>}
+        <div className="hint">Agrupa as ações dentro da meta (Meta → Iniciativa → Ação).</div>
       </div>
       <div className="field">
         <label>Ação<span className="required-mark">*</span></label>
@@ -15087,7 +15115,12 @@ function PeGantt({metas, acoesDaMeta, respNome, hojeIso, filtroAcao, onEditMeta,
     if(m.prazo) datas.push(m.prazo);
     l.forEach(a => { if(a.prazo) datas.push(a.prazo); if(a.inicio) datas.push(a.inicio); });
     linhas.push({tipo: 'meta', meta: m, acoes: l});
-    l.forEach(a => linhas.push({tipo: 'acao', acao: a, meta: m}));
+    const grupos = peAgrupar(l);
+    grupos.forEach(g => {
+      const agrupado = !!g.nome || grupos.length > 1;
+      if(agrupado) linhas.push({tipo: 'ini', nome: g.nome || 'Sem iniciativa', acoes: g.acoes, meta: m});
+      g.acoes.forEach(a => linhas.push({tipo: 'acao', acao: a, meta: m, agrupado}));
+    });
   });
   datas.sort();
   const ini = datas[0], fim = datas[datas.length - 1];
@@ -15142,13 +15175,30 @@ function PeGantt({metas, acoesDaMeta, respNome, hojeIso, filtroAcao, onEditMeta,
               </div>
             );
           }
+          if(r.tipo === 'ini'){
+            const xs = r.acoes.map(a => pos(a.inicio || a.prazo)); const xe = r.acoes.map(a => pos(a.prazo) + PX);
+            const x0 = Math.min(...xs), x1 = Math.max(...xe);
+            const pr = peProgressoLista(r.acoes);
+            return (
+              <div key={'i' + r.meta.id + r.nome} style={{display:'flex', height:ROW_H - 4, borderBottom:'1px solid var(--line)', background:'var(--bg)'}}>
+                <div style={{...labelBase, background:'var(--bg)', paddingLeft:18, fontSize:11.5, fontWeight:700, color:'var(--accent-ink)'}} title={r.nome + ' · ' + r.acoes.length + ' ação(ões) · ' + pr + '% concluído'}>
+                  <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', flex:1}}>▸ {r.nome}</span>
+                  <span style={{fontSize:10.5, fontWeight:500, color:'var(--ink-soft)'}}>{pr}%</span>
+                </div>
+                <div style={{position:'relative', width:W}}>
+                  {grade}{linhaHoje}
+                  <div style={{position:'absolute', left:x0, width:Math.max(x1 - x0, 8), top:(ROW_H - 4) / 2 - 3, height:6, borderRadius:3, background:'var(--accent-ink)', opacity:0.45, zIndex:2}} title={r.nome + ' · ' + peData(r.acoes.map(a => a.inicio || a.prazo).sort()[0]) + ' → ' + peData(r.acoes.map(a => a.prazo).sort().slice(-1)[0])}/>
+                </div>
+              </div>
+            );
+          }
           const a = r.acao; const resp = respNome(a);
           const barra = a.inicio && a.inicio <= a.prazo;
           const x0 = barra ? pos(a.inicio) : pos(a.prazo), x1 = pos(a.prazo) + PX;
           const tip = a.titulo + ' · ' + (barra ? peData(a.inicio) + ' → ' : 'prazo ') + peData(a.prazo) + ' · ' + a.status + (resp ? ' · ' + resp : '');
           return (
             <div key={'a' + a.id} style={{display:'flex', height:ROW_H, borderBottom:'1px solid var(--line)'}}>
-              <div style={{...labelBase, paddingLeft:28, cursor:'pointer', fontSize:12}} onClick={() => onEditAcao(a)} title={tip}>
+              <div style={{...labelBase, paddingLeft: r.agrupado ? 40 : 28, cursor:'pointer', fontSize:12}} onClick={() => onEditAcao(a)} title={tip}>
                 <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', flex:1}}>{a.titulo}</span>
                 {resp && <span style={{fontSize:10.5, color:'var(--ink-soft)', whiteSpace:'nowrap'}}>{resp.split(' ')[0]}</span>}
               </div>
@@ -15290,14 +15340,25 @@ function PlanejamentoPage({data, actions}){
                   <table style={{width:'100%', borderCollapse:'collapse'}}>
                     <thead><tr><th style={th}>Ação</th><th style={th}>Responsável</th><th style={th}>Prazo</th><th style={th}>Status</th><th style={th}></th></tr></thead>
                     <tbody>
-                      {l.map(a => (
+                      {peAgrupar(l).map(g => (
+                        <React.Fragment key={'g' + g.nome}>
+                        {(g.nome || peAgrupar(l).length > 1) && (
+                          <tr style={{background:'var(--bg)'}}>
+                            <td colSpan={5} style={{...td, padding:'6px 8px', fontWeight:700, fontSize:12, borderLeft:'3px solid var(--accent)', color: g.nome ? 'var(--accent-ink)' : 'var(--ink-soft)'}}>
+                              {g.nome ? '▸ ' + g.nome : '▸ Sem iniciativa'} <span style={{fontWeight:500, color:'var(--ink-soft)'}}>· {g.acoes.length} {g.acoes.length === 1 ? 'ação' : 'ações'} · {peProgressoLista(g.acoes)}% concluído</span>
+                            </td>
+                          </tr>
+                        )}
+                        {g.acoes.map(a => (
                         <tr key={a.id}>
-                          <td style={td}>{a.titulo}{a.obs && <div style={{fontSize:11, color:'var(--ink-soft)'}}>{a.obs}</div>}</td>
+                          <td style={{...td, paddingLeft: (g.nome || peAgrupar(l).length > 1) ? 22 : 8}}>{a.titulo}{a.obs && <div style={{fontSize:11, color:'var(--ink-soft)'}}>{a.obs}</div>}</td>
                           <td style={td}>{respNome(a) || <span style={{color:'var(--ink-soft)'}}>—</span>}</td>
                           <td style={{...td, whiteSpace:'nowrap', color: atrasada(a) ? 'var(--negative)' : undefined, fontWeight: atrasada(a) ? 600 : undefined}} title={a.prazo > m.prazo ? 'Prazo depois do prazo da meta' : undefined}>{peData(a.prazo)}{a.prazo > m.prazo ? ' ⚠' : ''}</td>
                           <td style={td}>{statusSel(a)}</td>
                           <td style={{...td, textAlign:'right', whiteSpace:'nowrap'}}><button type="button" className="btn btn-ghost btn-sm" title="Editar ação" onClick={() => setModal({tipo: 'acao', item: a})}><IconEdit width="13" height="13"/></button></td>
                         </tr>
+                        ))}
+                        </React.Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -15357,7 +15418,7 @@ function PlanejamentoPage({data, actions}){
                   ) : (
                     <tr key={'a' + r.acao.id}>
                       <td style={{...td, whiteSpace:'nowrap', color: atrasada(r.acao) ? 'var(--negative)' : undefined, fontWeight: atrasada(r.acao) ? 600 : undefined}}>{peData(r.data)}</td>
-                      <td style={td}>{r.acao.titulo}</td>
+                      <td style={td}>{r.acao.titulo}{r.acao.iniciativa && <div style={{fontSize:11, color:'var(--accent-ink)', fontWeight:600}}>▸ {r.acao.iniciativa}</div>}</td>
                       <td style={{...td, color:'var(--ink-soft)'}}>{r.meta ? r.meta.nome : '—'}</td>
                       <td style={td}>{respNome(r.acao) || <span style={{color:'var(--ink-soft)'}}>—</span>}</td>
                       <td style={td}>{statusSel(r.acao)}</td>
@@ -15379,7 +15440,7 @@ function PlanejamentoPage({data, actions}){
             : salvar(b => ({...b, metas: b.metas.concat([{id: peNovoId(), ...v}])}), 'Meta criada'); fecha(); }}/>
       )}
       {modal && modal.tipo === 'acao' && (
-        <PeAcaoModal inicial={modal.item} metas={metas} pessoas={pessoas} onClose={fecha}
+        <PeAcaoModal inicial={modal.item} metas={metas} pessoas={pessoas} acoes={acoes} onClose={fecha}
           onDelete={modal.item.id ? () => setModal({tipo: 'delAcao', item: modal.item}) : null}
           onSave={(v) => { modal.item.id
             ? salvar(b => ({...b, acoes: b.acoes.map(a => a.id === modal.item.id ? {...a, ...v} : a)}), 'Ação atualizada')
