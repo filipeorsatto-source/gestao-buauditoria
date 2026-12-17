@@ -905,7 +905,7 @@ const CURRENT_YEAR = new Date().getFullYear();
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-09.2';
+const APP_BUILD_ID = '2026-12-17.1';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -4885,6 +4885,16 @@ function Sidebar({route, setRoute}){
         >
           <IconClock className="nav-icon"/>
           <span>Rotina</span>
+        </div>
+      </div>
+
+      <div className="nav-group">
+        <div
+          className={"nav-item" + (route.section === 'planejamento' ? ' active' : '')}
+          onClick={() => setRoute({section: 'planejamento'})}
+        >
+          <IconTrend className="nav-icon"/>
+          <span>Planejamento Estratégico</span>
         </div>
       </div>
 
@@ -14887,6 +14897,390 @@ function RotinaPage({data, actions}){
   );
 }
 
+// Pedido em 17/12/2026: nova aba "Planejamento Estratégico". Dados em data.planejamentoEstrategico (campo próprio):
+//   metas: [{id, nome, prazo:'YYYY-MM-DD', receita:Number, descricao}]   — meta maior, com data-alvo e receita associada
+//   acoes: [{id, metaId, titulo, responsavelId, responsavelNome, prazo:'YYYY-MM-DD', status, obs}] — plano de ação atrelado a uma meta
+//   curva: {'YYYY-MM': Number}  — curva meta de receita (valor-alvo de cada mês)
+// Responsável das ações vem da lista de pessoas do Organograma (data.pessoas).
+const PE_STATUS = ['A fazer', 'Em andamento', 'Concluída'];
+const PE_MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+function peNorm(base){
+  const b = base || {};
+  return {...b, metas: Array.isArray(b.metas) ? b.metas : [], acoes: Array.isArray(b.acoes) ? b.acoes : [], curva: (b.curva && typeof b.curva === 'object') ? b.curva : {}};
+}
+function peBRL(v){
+  const n = Number(v) || 0;
+  return 'R$ ' + n.toLocaleString('pt-BR', {minimumFractionDigits: 0, maximumFractionDigits: 2});
+}
+function peCompacto(v){
+  const n = Number(v) || 0, a = Math.abs(n);
+  if(a >= 1e6) return (n / 1e6).toLocaleString('pt-BR', {maximumFractionDigits: 1}) + ' mi';
+  if(a >= 1e3) return (n / 1e3).toLocaleString('pt-BR', {maximumFractionDigits: 0}) + ' mil';
+  return String(Math.round(n));
+}
+function peParseValor(txt){
+  let s = String(txt === undefined || txt === null ? '' : txt).replace(/R\$|\s/g, '');
+  if(!s) return 0;
+  if(s.indexOf(',') !== -1) s = s.replace(/\./g, '').replace(',', '.');
+  else if((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return isFinite(n) ? n : 0;
+}
+function peData(iso){ return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '—'; }
+function peHojeIso(){ const d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function peNovoId(){ return 'pe-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+// Campo de valor em R$ que só grava ao sair do campo (evita salvar a cada tecla)
+function PeValorInput({valor, onCommit, style, placeholder}){
+  const fmt = (v) => (v === undefined || v === null || v === '' || Number(v) === 0) ? '' : Number(v).toLocaleString('pt-BR', {maximumFractionDigits: 2});
+  const [txt, setTxt] = useState(fmt(valor));
+  useEffect(() => { setTxt(fmt(valor)); }, [valor]);
+  return (
+    <input className="input" inputMode="decimal" style={style} placeholder={placeholder || '0'} value={txt}
+      onChange={e => setTxt(e.target.value)}
+      onBlur={() => { const n = peParseValor(txt); setTxt(fmt(n)); if(n !== (Number(valor) || 0)) onCommit(n); }}
+      onKeyDown={e => { if(e.key === 'Enter') e.target.blur(); }}/>
+  );
+}
+
+function PeMetaModal({inicial, onClose, onSave, onDelete}){
+  const [nome, setNome] = useState(inicial.nome || '');
+  const [prazo, setPrazo] = useState(inicial.prazo || '');
+  const [receita, setReceita] = useState(inicial.receita ? Number(inicial.receita).toLocaleString('pt-BR', {maximumFractionDigits: 2}) : '');
+  const [descricao, setDescricao] = useState(inicial.descricao || '');
+  const ok = nome.trim() && prazo;
+  return (
+    <Modal title={inicial.id ? 'Editar meta' : 'Nova meta'} onClose={onClose} width="520px" footer={
+      <>
+        {onDelete && <button className="btn btn-danger" style={{marginRight:'auto'}} onClick={onDelete}>Excluir meta</button>}
+        <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" disabled={!ok} style={!ok ? {opacity:0.5, cursor:'not-allowed'} : undefined}
+          onClick={() => onSave({nome: nome.trim(), prazo, receita: peParseValor(receita), descricao: descricao.trim()})}>Salvar</button>
+      </>
+    }>
+      <div className="field">
+        <label>Meta<span className="required-mark">*</span></label>
+        <input className="input" value={nome} onChange={e => setNome(e.target.value)} autoFocus placeholder="Ex.: Fechar 3 novos clientes de Auditoria"/>
+      </div>
+      <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:12}}>
+        <div className="field">
+          <label>Data para bater a meta<span className="required-mark">*</span></label>
+          <input className="input" type="date" value={prazo} onChange={e => setPrazo(e.target.value)}/>
+        </div>
+        <div className="field">
+          <label>Receita associada (R$)</label>
+          <input className="input" inputMode="decimal" value={receita} onChange={e => setReceita(e.target.value)} placeholder="0"/>
+          <div className="hint">Conta no mês do prazo da meta.</div>
+        </div>
+      </div>
+      <div className="field">
+        <label>Descrição</label>
+        <textarea className="input" value={descricao} onChange={e => setDescricao(e.target.value)} placeholder="Contexto, critério de sucesso…"/>
+      </div>
+    </Modal>
+  );
+}
+
+function PeAcaoModal({inicial, metas, pessoas, onClose, onSave, onDelete}){
+  const [metaId, setMetaId] = useState(inicial.metaId || (metas[0] && metas[0].id) || '');
+  const [titulo, setTitulo] = useState(inicial.titulo || '');
+  const [respId, setRespId] = useState(inicial.responsavelId || '');
+  const [prazo, setPrazo] = useState(inicial.prazo || '');
+  const [status, setStatus] = useState(inicial.status || 'A fazer');
+  const [obs, setObs] = useState(inicial.obs || '');
+  const lista = (pessoas || []).slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+  const respOrfao = inicial.responsavelId && !lista.some(p => p.id === inicial.responsavelId);
+  const ok = titulo.trim() && metaId && prazo;
+  return (
+    <Modal title={inicial.id ? 'Editar ação' : 'Nova ação'} onClose={onClose} width="520px" footer={
+      <>
+        {onDelete && <button className="btn btn-danger" style={{marginRight:'auto'}} onClick={onDelete}>Excluir ação</button>}
+        <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" disabled={!ok} style={!ok ? {opacity:0.5, cursor:'not-allowed'} : undefined}
+          onClick={() => {
+            const p = lista.find(x => x.id === respId);
+            onSave({metaId, titulo: titulo.trim(), responsavelId: respId, responsavelNome: p ? p.nome : (respId === inicial.responsavelId ? (inicial.responsavelNome || '') : ''), prazo, status, obs: obs.trim()});
+          }}>Salvar</button>
+      </>
+    }>
+      <div className="field">
+        <label>Meta<span className="required-mark">*</span></label>
+        <select className="select" value={metaId} onChange={e => setMetaId(e.target.value)}>
+          {metas.map(m => <option key={m.id} value={m.id}>{m.nome} (até {peData(m.prazo)})</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <label>Ação<span className="required-mark">*</span></label>
+        <input className="input" value={titulo} onChange={e => setTitulo(e.target.value)} autoFocus placeholder="O que precisa ser feito"/>
+      </div>
+      <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:12}}>
+        <div className="field">
+          <label>Responsável</label>
+          <select className="select" value={respId} onChange={e => setRespId(e.target.value)}>
+            <option value="">— Sem responsável —</option>
+            {respOrfao && <option value={inicial.responsavelId}>{(inicial.responsavelNome || 'Pessoa removida') + ' (removida do organograma)'}</option>}
+            {lista.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
+          </select>
+          <div className="hint">Lista do Organograma.</div>
+        </div>
+        <div className="field">
+          <label>Prazo<span className="required-mark">*</span></label>
+          <input className="input" type="date" value={prazo} onChange={e => setPrazo(e.target.value)}/>
+        </div>
+      </div>
+      <div className="field">
+        <label>Status</label>
+        <select className="select" value={status} onChange={e => setStatus(e.target.value)}>
+          {PE_STATUS.map(s => <option key={s} value={s}>{s}</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <label>Observações</label>
+        <textarea className="input" value={obs} onChange={e => setObs(e.target.value)}/>
+      </div>
+    </Modal>
+  );
+}
+
+// Gráfico: receita acumulada da curva meta x receita acumulada das metas cadastradas (no mês do prazo de cada uma)
+function PeGrafico({curvaMes, metasMes}){
+  const W = 760, H = 230, L = 58, R = 16, T = 14, B = 30;
+  const acum = (arr) => { let s = 0; return arr.map(v => (s += v)); };
+  const c = acum(curvaMes), m = acum(metasMes);
+  const max = Math.max(1, ...c, ...m);
+  const x = (i) => L + (W - L - R) * (i / 11);
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const pts = (arr) => arr.map((v, i) => x(i).toFixed(1) + ',' + y(v).toFixed(1)).join(' ');
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  return (
+    <svg viewBox={'0 0 ' + W + ' ' + H} style={{width:'100%', height:'auto', display:'block'}} role="img" aria-label="Receita acumulada: curva meta versus metas cadastradas">
+      {ticks.map(t => (
+        <g key={t}>
+          <line x1={L} x2={W - R} y1={y(max * t)} y2={y(max * t)} stroke="var(--line)" strokeWidth="1"/>
+          <text x={L - 8} y={y(max * t) + 4} textAnchor="end" fontSize="10.5" fill="var(--ink-soft)">{peCompacto(max * t)}</text>
+        </g>
+      ))}
+      {PE_MESES.map((nm, i) => <text key={nm} x={x(i)} y={H - 10} textAnchor="middle" fontSize="10.5" fill="var(--ink-soft)">{nm}</text>)}
+      <polyline points={pts(c)} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round"/>
+      <polyline points={pts(m)} fill="none" stroke="var(--positive)" strokeWidth="2.5" strokeDasharray="6 4" strokeLinejoin="round"/>
+      {c.map((v, i) => <circle key={'c' + i} cx={x(i)} cy={y(v)} r="3" fill="var(--accent)"><title>{PE_MESES[i] + ' · curva acumulada ' + peBRL(v)}</title></circle>)}
+      {m.map((v, i) => metasMes[i] > 0 ? <circle key={'m' + i} cx={x(i)} cy={y(v)} r="4.5" fill="var(--positive)"><title>{PE_MESES[i] + ' · metas acumuladas ' + peBRL(v) + ' (+' + peBRL(metasMes[i]) + ' no mês)'}</title></circle> : null)}
+    </svg>
+  );
+}
+
+function PlanejamentoPage({data, actions}){
+  const hoje = new Date();
+  const hojeIso = peHojeIso();
+  const [ano, setAno] = useState(hoje.getFullYear() + (hoje.getMonth() >= 10 ? 1 : 0));
+  const [visao, setVisao] = useState('metas'); // 'metas' | 'cronograma'
+  const [fResp, setFResp] = useState('');
+  const [fStatus, setFStatus] = useState('');
+  const [modal, setModal] = useState(null); // {tipo:'meta'|'acao'|'delMeta'|'delAcao', item?}
+  const pe = peNorm(data.planejamentoEstrategico);
+  const metas = pe.metas.slice().sort((a, b) => (a.prazo || '').localeCompare(b.prazo || ''));
+  const acoes = pe.acoes;
+  const pessoas = data.pessoas || [];
+  const salvar = (fn, msg) => actions.planejamentoMutate(base => fn(peNorm(base)), msg);
+  const fecha = () => setModal(null);
+
+  const respNome = (a) => { const p = pessoas.find(x => x.id === a.responsavelId); return p ? p.nome : (a.responsavelNome || ''); };
+  const acoesDaMeta = (id) => acoes.filter(a => a.metaId === id).sort((a, b) => (a.prazo || '').localeCompare(b.prazo || ''));
+  const progresso = (id) => { const l = acoesDaMeta(id); return l.length ? Math.round(100 * l.filter(a => a.status === 'Concluída').length / l.length) : null; };
+  const atrasada = (a) => a.status !== 'Concluída' && a.prazo && a.prazo < hojeIso;
+
+  const curvaMes = PE_MESES.map((_, i) => Number(pe.curva[ano + '-' + pad2(i + 1)]) || 0);
+  const metasMes = PE_MESES.map((_, i) => metas.filter(m => (m.prazo || '').slice(0, 7) === ano + '-' + pad2(i + 1)).reduce((s, m) => s + (Number(m.receita) || 0), 0));
+  const totCurva = curvaMes.reduce((a, b) => a + b, 0), totMetas = metasMes.reduce((a, b) => a + b, 0);
+  const gap = totMetas - totCurva;
+  const setCurva = (i, v) => salvar(b => ({...b, curva: {...b.curva, [ano + '-' + pad2(i + 1)]: v}}), null);
+
+  // Cronograma: metas e ações misturadas por data
+  const linhasCron = useMemo(() => {
+    const out = [];
+    metas.forEach(m => { if(!fResp && !fStatus) out.push({tipo: 'meta', data: m.prazo || '', meta: m}); });
+    acoes.forEach(a => {
+      if(fResp && a.responsavelId !== fResp) return;
+      if(fStatus && a.status !== fStatus) return;
+      out.push({tipo: 'acao', data: a.prazo || '', acao: a, meta: metas.find(m => m.id === a.metaId)});
+    });
+    return out.sort((a, b) => a.data.localeCompare(b.data) || (a.tipo === 'meta' ? 1 : -1));
+  }, [pe.metas, pe.acoes, fResp, fStatus]);
+
+  const corStatus = (s) => s === 'Concluída' ? {background:'var(--positive-soft)', color:'var(--positive)'} : s === 'Em andamento' ? {background:'var(--accent-soft)', color:'var(--accent-ink)'} : {background:'var(--bg)', color:'var(--ink-soft)'};
+  const th = {textAlign:'left', fontSize:11, fontWeight:600, color:'var(--ink-soft)', padding:'6px 8px', borderBottom:'1px solid var(--line)', whiteSpace:'nowrap'};
+  const td = {padding:'7px 8px', borderBottom:'1px solid var(--line)', fontSize:13, verticalAlign:'middle'};
+
+  const statusSel = (a) => (
+    <select className="select" style={{...corStatus(a.status), padding:'4px 8px', fontSize:12, width:'auto', fontWeight:600}} value={a.status}
+      onChange={e => salvar(b => ({...b, acoes: b.acoes.map(x => x.id === a.id ? {...x, status: e.target.value} : x)}), null)}>
+      {PE_STATUS.map(s => <option key={s} value={s}>{s}</option>)}
+    </select>
+  );
+
+  return (
+    <div>
+      <div className="card" style={{padding:'18px 22px'}}>
+        <div className="section-block-head">
+          <div>
+            <div className="section-block-title">Curva meta de receita</div>
+            <div className="section-block-desc">Defina quanto de receita precisa entrar em cada mês. A linha tracejada soma a receita associada às metas cadastradas, no mês do prazo de cada uma — o objetivo é fazer as duas linhas se encontrarem.</div>
+          </div>
+          <div style={{display:'flex', gap:8, alignItems:'center'}}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAno(ano - 1)}>‹</button>
+            <div style={{minWidth:60, textAlign:'center', fontWeight:600}}>{ano}</div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAno(ano + 1)}>›</button>
+          </div>
+        </div>
+        <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(118px, 1fr))', gap:10, marginBottom:16}}>
+          {PE_MESES.map((nm, i) => (
+            <div key={nm}>
+              <div style={{fontSize:11, fontWeight:600, color:'var(--ink-soft)', marginBottom:3}}>{nm}/{String(ano).slice(2)}</div>
+              <PeValorInput valor={curvaMes[i]} onCommit={v => setCurva(i, v)} placeholder="R$ 0"/>
+              <div style={{fontSize:10.5, color: metasMes[i] > 0 ? 'var(--positive)' : 'var(--ink-soft)', marginTop:2}}>{metasMes[i] > 0 ? '+ ' + peBRL(metasMes[i]) + ' em metas' : '\u00A0'}</div>
+            </div>
+          ))}
+        </div>
+        <PeGrafico curvaMes={curvaMes} metasMes={metasMes}/>
+        <div style={{display:'flex', flexWrap:'wrap', gap:'6px 22px', fontSize:12, color:'var(--ink-soft)', marginTop:8}}>
+          <span><b style={{color:'var(--accent)'}}>━</b> Curva meta acumulada: <b style={{color:'var(--ink)'}}>{peBRL(totCurva)}</b></span>
+          <span><b style={{color:'var(--positive)'}}>╍</b> Metas cadastradas acumuladas: <b style={{color:'var(--ink)'}}>{peBRL(totMetas)}</b></span>
+          <span>{totCurva > 0 ? (gap >= 0 ? 'Metas cobrem a curva (sobra ' + peBRL(gap) + ')' : 'Falta cobrir ' + peBRL(-gap) + ' da curva') : 'Preencha a curva para ver a diferença'}</span>
+        </div>
+      </div>
+
+      <div className="card" style={{padding:'18px 22px', marginTop:20}}>
+        <div className="section-block-head">
+          <div>
+            <div className="section-block-title">Metas e plano de ação</div>
+            <div className="section-block-desc">Cada meta tem uma data para ser batida, uma receita associada e as ações (com responsável e prazo) para chegar lá.</div>
+          </div>
+          <div style={{display:'flex', gap:8, alignItems:'center', flexWrap:'wrap'}}>
+            <div style={{display:'inline-flex', border:'1px solid var(--line)', borderRadius:8, overflow:'hidden'}}>
+              {[['metas', 'Por meta'], ['cronograma', 'Cronograma']].map(([k, l]) => (
+                <button key={k} type="button" className="btn btn-sm" onClick={() => setVisao(k)}
+                  style={{borderRadius:0, border:'none', background: visao === k ? 'var(--accent)' : 'transparent', color: visao === k ? '#fff' : 'var(--ink-soft)'}}>{l}</button>
+              ))}
+            </div>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModal({tipo: 'meta', item: {}})}><IconPlus width="14" height="14"/>Nova meta</button>
+          </div>
+        </div>
+
+        {metas.length === 0 && (
+          <EmptyState icon={IconTarget} title="Nenhuma meta cadastrada" sub="Cadastre a primeira meta, com data e receita associada, e depois adicione as ações para chegar nela."
+            action={<button type="button" className="btn btn-primary btn-sm" onClick={() => setModal({tipo: 'meta', item: {}})}><IconPlus width="14" height="14"/>Nova meta</button>}/>
+        )}
+
+        {metas.length > 0 && visao === 'metas' && metas.map(m => {
+          const l = acoesDaMeta(m.id); const pr = progresso(m.id);
+          const vencida = m.prazo && m.prazo < hojeIso && pr !== 100;
+          return (
+            <div key={m.id} style={{border:'1px solid var(--line)', borderRadius:10, padding:'12px 14px', marginBottom:12}}>
+              <div style={{display:'flex', justifyContent:'space-between', gap:12, flexWrap:'wrap', alignItems:'flex-start'}}>
+                <div style={{minWidth:220, flex:1}}>
+                  <div style={{fontWeight:700, fontSize:15}}>{m.nome}</div>
+                  {m.descricao && <div style={{fontSize:12, color:'var(--ink-soft)', marginTop:2, whiteSpace:'pre-wrap'}}>{m.descricao}</div>}
+                </div>
+                <div style={{display:'flex', gap:18, alignItems:'center', flexWrap:'wrap', fontSize:12}}>
+                  <div><div style={{color:'var(--ink-soft)', fontSize:10.5}}>Prazo</div><b style={{color: vencida ? 'var(--negative)' : 'var(--ink)'}}>{peData(m.prazo)}{vencida ? ' · vencida' : ''}</b></div>
+                  <div><div style={{color:'var(--ink-soft)', fontSize:10.5}}>Receita associada</div><b>{m.receita ? peBRL(m.receita) : '—'}</b></div>
+                  <div><div style={{color:'var(--ink-soft)', fontSize:10.5}}>Ações concluídas</div><b>{pr === null ? '—' : pr + '% (' + l.filter(a => a.status === 'Concluída').length + '/' + l.length + ')'}</b></div>
+                  <button type="button" className="btn btn-ghost btn-sm" title="Editar meta" onClick={() => setModal({tipo: 'meta', item: m})}><IconEdit width="14" height="14"/></button>
+                </div>
+              </div>
+              <div style={{marginTop:10}}>
+                {l.length > 0 && (
+                  <table style={{width:'100%', borderCollapse:'collapse'}}>
+                    <thead><tr><th style={th}>Ação</th><th style={th}>Responsável</th><th style={th}>Prazo</th><th style={th}>Status</th><th style={th}></th></tr></thead>
+                    <tbody>
+                      {l.map(a => (
+                        <tr key={a.id}>
+                          <td style={td}>{a.titulo}{a.obs && <div style={{fontSize:11, color:'var(--ink-soft)'}}>{a.obs}</div>}</td>
+                          <td style={td}>{respNome(a) || <span style={{color:'var(--ink-soft)'}}>—</span>}</td>
+                          <td style={{...td, whiteSpace:'nowrap', color: atrasada(a) ? 'var(--negative)' : undefined, fontWeight: atrasada(a) ? 600 : undefined}} title={a.prazo > m.prazo ? 'Prazo depois do prazo da meta' : undefined}>{peData(a.prazo)}{a.prazo > m.prazo ? ' ⚠' : ''}</td>
+                          <td style={td}>{statusSel(a)}</td>
+                          <td style={{...td, textAlign:'right', whiteSpace:'nowrap'}}><button type="button" className="btn btn-ghost btn-sm" title="Editar ação" onClick={() => setModal({tipo: 'acao', item: a})}><IconEdit width="13" height="13"/></button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                <button type="button" className="btn btn-ghost btn-sm" style={{marginTop:8}} onClick={() => setModal({tipo: 'acao', item: {metaId: m.id}})}><IconPlus width="13" height="13"/>Adicionar ação</button>
+              </div>
+            </div>
+          );
+        })}
+
+        {metas.length > 0 && visao === 'cronograma' && (
+          <>
+            <div style={{display:'flex', gap:10, flexWrap:'wrap', marginBottom:10}}>
+              <select className="select" style={{width:'auto'}} value={fResp} onChange={e => setFResp(e.target.value)}>
+                <option value="">Todos os responsáveis</option>
+                {pessoas.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
+              </select>
+              <select className="select" style={{width:'auto'}} value={fStatus} onChange={e => setFStatus(e.target.value)}>
+                <option value="">Todos os status</option>
+                {PE_STATUS.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+              {(fResp || fStatus) && <span style={{fontSize:12, color:'var(--ink-soft)', alignSelf:'center'}}>Com filtro, só as ações aparecem (as metas ficam ocultas).</span>}
+            </div>
+            <div style={{overflowX:'auto'}}>
+              <table style={{width:'100%', borderCollapse:'collapse'}}>
+                <thead><tr><th style={th}>Data</th><th style={th}>Item</th><th style={th}>Meta</th><th style={th}>Responsável</th><th style={th}>Status</th><th style={th}></th></tr></thead>
+                <tbody>
+                  {linhasCron.length === 0 && <tr><td style={{...td, color:'var(--ink-soft)'}} colSpan={6}>Nenhuma ação encontrada com esses filtros.</td></tr>}
+                  {linhasCron.map(r => r.tipo === 'meta' ? (
+                    <tr key={'m' + r.meta.id} style={{background:'var(--accent-soft)'}}>
+                      <td style={{...td, whiteSpace:'nowrap', fontWeight:700}}>{peData(r.data)}</td>
+                      <td style={{...td, fontWeight:700}}>🎯 {r.meta.nome}</td>
+                      <td style={td}>{r.meta.receita ? peBRL(r.meta.receita) : '—'}</td>
+                      <td style={td}></td><td style={td}></td>
+                      <td style={{...td, textAlign:'right'}}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setModal({tipo: 'meta', item: r.meta})}><IconEdit width="13" height="13"/></button></td>
+                    </tr>
+                  ) : (
+                    <tr key={'a' + r.acao.id}>
+                      <td style={{...td, whiteSpace:'nowrap', color: atrasada(r.acao) ? 'var(--negative)' : undefined, fontWeight: atrasada(r.acao) ? 600 : undefined}}>{peData(r.data)}</td>
+                      <td style={td}>{r.acao.titulo}</td>
+                      <td style={{...td, color:'var(--ink-soft)'}}>{r.meta ? r.meta.nome : '—'}</td>
+                      <td style={td}>{respNome(r.acao) || <span style={{color:'var(--ink-soft)'}}>—</span>}</td>
+                      <td style={td}>{statusSel(r.acao)}</td>
+                      <td style={{...td, textAlign:'right'}}><button type="button" className="btn btn-ghost btn-sm" onClick={() => setModal({tipo: 'acao', item: r.acao})}><IconEdit width="13" height="13"/></button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
+      {modal && modal.tipo === 'meta' && (
+        <PeMetaModal inicial={modal.item} onClose={fecha}
+          onDelete={modal.item.id ? () => setModal({tipo: 'delMeta', item: modal.item}) : null}
+          onSave={(v) => { modal.item.id
+            ? salvar(b => ({...b, metas: b.metas.map(m => m.id === modal.item.id ? {...m, ...v} : m)}), 'Meta atualizada')
+            : salvar(b => ({...b, metas: b.metas.concat([{id: peNovoId(), ...v}])}), 'Meta criada'); fecha(); }}/>
+      )}
+      {modal && modal.tipo === 'acao' && (
+        <PeAcaoModal inicial={modal.item} metas={metas} pessoas={pessoas} onClose={fecha}
+          onDelete={modal.item.id ? () => setModal({tipo: 'delAcao', item: modal.item}) : null}
+          onSave={(v) => { modal.item.id
+            ? salvar(b => ({...b, acoes: b.acoes.map(a => a.id === modal.item.id ? {...a, ...v} : a)}), 'Ação atualizada')
+            : salvar(b => ({...b, acoes: b.acoes.concat([{id: peNovoId(), ...v}])}), 'Ação criada'); fecha(); }}/>
+      )}
+      <ConfirmDialog open={!!modal && modal.tipo === 'delMeta'} title="Excluir meta"
+        text={modal && modal.tipo === 'delMeta' ? 'Excluir a meta "' + modal.item.nome + '" e as ' + acoesDaMeta(modal.item.id).length + ' ação(ões) ligadas a ela? Não dá para desfazer.' : ''}
+        onCancel={fecha}
+        onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, metas: b.metas.filter(m => m.id !== id), acoes: b.acoes.filter(a => a.metaId !== id)}), 'Meta excluída'); fecha(); }}/>
+      <ConfirmDialog open={!!modal && modal.tipo === 'delAcao'} title="Excluir ação"
+        text={modal && modal.tipo === 'delAcao' ? 'Excluir a ação "' + modal.item.titulo + '"?' : ''}
+        onCancel={fecha}
+        onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, acoes: b.acoes.filter(a => a.id !== id)}), 'Ação excluída'); fecha(); }}/>
+    </div>
+  );
+}
+
 const SECTION_META = {
   overview: {title:'Organograma', eyebrow:'Visão geral do time'},
   roles: {title:'Papéis e Responsabilidades', eyebrow:'Organização de funções'},
@@ -14895,6 +15289,7 @@ const SECTION_META = {
   demandas: {title:'Demandas', eyebrow:'Tickets Movidesk por cliente'},
   report: {title:'Report', eyebrow:'Histórico de registros por cliente'},
   rotina: {title:'Rotina', eyebrow:'Cronograma do mês e reuniões'},
+  planejamento: {title:'Planejamento Estratégico', eyebrow:'Metas, ações e curva de receita'},
 };
 
 const ALLOWED_EMAIL_DOMAIN = '@rivio.com.br';
@@ -15220,6 +15615,11 @@ function App(){
     rotinaAgendaMutate: (fn, msg) => {
       const aplicar = (base) => fn(base || {});
       return mutateTopLevelFieldGranular('rotinaAgenda', d => ({...d, rotinaAgenda: aplicar(d.rotinaAgenda)}), aplicar, msg || null);
+    },
+    // Planejamento Estratégico (metas + ações + curva de receita): `fn` recebe o valor mais recente de planejamentoEstrategico no SERVIDOR
+    planejamentoMutate: (fn, msg) => {
+      const aplicar = (base) => fn(base || {});
+      return mutateTopLevelFieldGranular('planejamentoEstrategico', d => ({...d, planejamentoEstrategico: aplicar(d.planejamentoEstrategico)}), aplicar, msg || null);
     },
     // pessoas
     //
@@ -16128,6 +16528,7 @@ function App(){
           {route.section === 'demandas' && <DemandasPage data={data} actions={actions}/>}
           {route.section === 'report' && <ReportPage data={data} actions={actions}/>}
           {route.section === 'rotina' && <RotinaPage data={data} actions={actions}/>}
+          {route.section === 'planejamento' && <PlanejamentoPage data={data} actions={actions}/>}
         </div>
       </div>
       <ToastStack toasts={toasts}/>
