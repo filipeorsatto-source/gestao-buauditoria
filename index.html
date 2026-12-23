@@ -899,13 +899,27 @@ const MONTHS = [
   {n:5, label:'Mai'},{n:6, label:'Jun'},{n:7, label:'Jul'},{n:8, label:'Ago'},
   {n:9, label:'Set'},{n:10, label:'Out'},{n:11, label:'Nov'},{n:12, label:'Dez'}
 ];
-const CURRENT_YEAR = new Date().getFullYear();
+// Ano exibido no app (a partir de 19/12/2026 o padrão é 2027). Todos os dados anuais são indexados por ano
+// (metas/budgets, financeiro, NPS, cobertura...), então trocar o ano só muda qual "gaveta" é lida; 2026 continua intacto.
+const ANOS_DISPONIVEIS = [2026, 2027, 2028];
+const ANO_PADRAO = 2027;
+const CURRENT_YEAR = (() => {
+  try {
+    const v = parseInt(window.localStorage.getItem('rivio_ano_visao'), 10);
+    if(ANOS_DISPONIVEIS.includes(v)) return v;
+  } catch(e) {}
+  return ANO_PADRAO;
+})();
+function trocarAnoVisao(ano){
+  try { window.localStorage.setItem('rivio_ano_visao', String(ano)); } catch(e) {}
+  window.location.reload();
+}
 
 // Identificador da versão do código, atualizado manualmente a cada entrega — aparece no rodapé da barra
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-18.2';
+const APP_BUILD_ID = '2026-12-19.2';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -4898,6 +4912,12 @@ function Sidebar({route, setRoute}){
         </div>
       </div>
 
+      <div style={{padding:'8px 16px', display:'flex', alignItems:'center', gap:8, fontSize:12}}>
+        <span style={{opacity:0.8}}>Ano dos dados</span>
+        <select className="select" style={{width:'auto', padding:'3px 8px', fontSize:12}} value={CURRENT_YEAR} onChange={e => trocarAnoVisao(parseInt(e.target.value, 10))} title="Escolha o ano que o painel exibe. Os dados de cada ano ficam separados.">
+          {ANOS_DISPONIVEIS.map(a => <option key={a} value={a}>{a}</option>)}
+        </select>
+      </div>
       <div className="sidebar-footer" title="Se você reportar um problema, confira este código antes de testar de novo — se ele não bater com a versão mais recente enviada, o navegador (ou o GitHub Pages) ainda está servindo uma versão em cache; tente atualizar com Ctrl+Shift+R (ou Cmd+Shift+R no Mac) ou abrir numa aba anônima.">build {APP_BUILD_ID}</div>
     </div>
   );
@@ -9842,7 +9862,7 @@ async function gerarReportStaffDocx(data, mesN, colId){
 function TrackingIndexPage({data}){
   const [mesRelatorio, setMesRelatorio] = useState(() => {
     const hoje = new Date();
-    return hoje.getFullYear() === CURRENT_YEAR ? (hoje.getMonth() + 1) : 12;
+    return hoje.getFullYear() === CURRENT_YEAR ? (hoje.getMonth() + 1) : (CURRENT_YEAR > hoje.getFullYear() ? 1 : 12);
   });
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState('');
@@ -14679,8 +14699,8 @@ function RotinaAjusteMes({item, ym, ajuste, diaBase, onMove, onReset, onHide}){
 
 function RotinaPage({data, actions}){
   const hoje = new Date();
-  const [ano, setAno] = useState(hoje.getFullYear());
-  const [mes, setMes] = useState(hoje.getMonth() + 1);
+  const [ano, setAno] = useState(CURRENT_YEAR);
+  const [mes, setMes] = useState(hoje.getFullYear() === CURRENT_YEAR ? hoje.getMonth() + 1 : (CURRENT_YEAR > hoje.getFullYear() ? 1 : 12));
   const [modal, setModal] = useState(null); // {tipo:'fixo'|'extra'|'novoFixo'|'novoExtra', item?, iso?}
   const agenda = data.rotinaAgenda || {};
   const fixos = Array.isArray(agenda.fixos) ? agenda.fixos : ROTINA_FIXOS_PADRAO;
@@ -14918,6 +14938,7 @@ function peNorm(base){
     metas: (Array.isArray(b.metas) ? b.metas : []).map(peComDatas),
     acoes: (Array.isArray(b.acoes) ? b.acoes : []).map(peComDatas),
     iniciativas: Array.isArray(b.iniciativas) ? b.iniciativas : [],
+    projetos: (Array.isArray(b.projetos) ? b.projetos : []).map(p => ({...p, links: Array.isArray(p.links) ? p.links : [], comentarios: Array.isArray(p.comentarios) ? p.comentarios : []})),
     curva: (b.curva && typeof b.curva === 'object') ? b.curva : {}};
 }
 function peBRL(v){
@@ -15281,10 +15302,10 @@ function PeGantt({metas, acoesDaMeta, iniciativasDaMeta, filtrando, respNome, ho
 }
 
 
-function PlanejamentoPage({data, actions}){
+function PlanejamentoMetasPage({data, actions}){
   const hoje = new Date();
   const hojeIso = peHojeIso();
-  const [ano, setAno] = useState(hoje.getFullYear() + (hoje.getMonth() >= 10 ? 1 : 0));
+  const [ano, setAno] = useState(CURRENT_YEAR);
   const [visao, setVisao] = useState('metas'); // 'metas' | 'cronograma' | 'gantt'
   const [modo, setModo] = useState('atualizado'); // qual prazo vale nas visões: 'budget' | 'atualizado'
   const [fResp, setFResp] = useState('');
@@ -15678,6 +15699,344 @@ function PlanejamentoPage({data, actions}){
   );
 }
 
+// ===== Central de projetos (19/12/2026) =====
+// data.planejamentoEstrategico.projetos: [{id, metaId, nome, descricao, responsavelId, responsavelNome, progresso:0-100,
+//   dataFinalizacao:'YYYY-MM-DD', links:[{id,label,url}], comentarios:[{id, semana:'YYYY-MM-DD'(segunda), texto, autor, criadoEm}]}]
+// O cronograma detalhado fica nas ferramentas externas (link "Cronograma"); aqui ficam o status, o responsável, o % e o histórico semanal.
+const PE_LINKS_SUGERIDOS = ['Cronograma', 'Descrição', 'Documento', 'Planilha', 'Apresentação', 'Linear', 'Slack', 'Figma'];
+function peUrlOk(u){
+  let s = String(u || '').trim();
+  if(!s) return '';
+  if(!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
+  return /^https?:\/\/[^\s]+$/i.test(s) ? s : '';
+}
+function peSegunda(iso){
+  const d = iso ? new Date(iso + 'T12:00:00') : new Date();
+  const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+function peSemanaRotulo(iso){
+  const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + 6);
+  const f = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  return peData(iso).slice(0, 5) + ' a ' + peData(f).slice(0, 5) + '/' + f.slice(0, 4);
+}
+function peProg(v){ const n = Math.round(Number(v)); return isNaN(n) ? 0 : Math.max(0, Math.min(100, n)); }
+function PeBarra({valor, altura}){
+  const p = peProg(valor);
+  return (
+    <div style={{display:'flex', alignItems:'center', gap:8, minWidth:120}}>
+      <div style={{flex:1, height: altura || 8, background:'var(--line)', borderRadius:99, overflow:'hidden'}}>
+        <div style={{width: p + '%', height:'100%', background: p >= 100 ? 'var(--positive)' : 'var(--accent)', borderRadius:99, transition:'width .2s'}}/>
+      </div>
+      <div style={{fontSize:12, fontWeight:600, minWidth:34, textAlign:'right'}}>{p}%</div>
+    </div>
+  );
+}
+
+function PeProjetoModal({inicial, metas, pessoas, onClose, onSave, onDelete}){
+  const novo = !inicial.id;
+  const [nome, setNome] = useState(inicial.nome || '');
+  const [metaId, setMetaId] = useState(inicial.metaId || (metas[0] ? metas[0].id : ''));
+  const [descricao, setDescricao] = useState(inicial.descricao || '');
+  const [respId, setRespId] = useState(inicial.responsavelId || '');
+  const [prog, setProg] = useState(String(peProg(inicial.progresso)));
+  const [fim, setFim] = useState(inicial.dataFinalizacao || '');
+  const [links, setLinks] = useState(Array.isArray(inicial.links) ? inicial.links : []);
+  const ok = nome.trim() && metaId;
+  const setLink = (id, campo, v) => setLinks(l => l.map(x => x.id === id ? {...x, [campo]: v} : x));
+  const ordenadas = pessoas.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+  const salvar = () => {
+    const p = ordenadas.find(x => x.id === respId);
+    onSave({nome: nome.trim(), metaId, descricao: descricao.trim(), responsavelId: respId,
+      responsavelNome: p ? p.nome : (respId === inicial.responsavelId ? (inicial.responsavelNome || '') : ''),
+      progresso: peProg(prog), dataFinalizacao: fim,
+      links: links.map(l => ({id: l.id, label: String(l.label || '').trim() || 'Link', url: peUrlOk(l.url)})).filter(l => l.url)});
+  };
+  return (
+    <Modal title={novo ? 'Novo projeto' : 'Editar projeto'} onClose={onClose} width="620px" footer={
+      <>
+        {onDelete && <button className="btn btn-danger" style={{marginRight:'auto'}} onClick={onDelete}>Excluir projeto</button>}
+        <button className="btn btn-ghost" onClick={onClose}>Cancelar</button>
+        <button className="btn btn-primary" disabled={!ok} style={!ok ? {opacity:0.5, cursor:'not-allowed'} : undefined} onClick={salvar}>Salvar</button>
+      </>
+    }>
+      <div className="field">
+        <label>Projeto<span className="required-mark">*</span></label>
+        <input className="input" value={nome} onChange={e => setNome(e.target.value)} autoFocus placeholder="Ex.: Lançamento do módulo de Auditoria Contínua"/>
+      </div>
+      <div style={{display:'grid', gridTemplateColumns:'1fr 1fr', gap:12}}>
+        <div className="field">
+          <label>Meta<span className="required-mark">*</span></label>
+          <select className="select" value={metaId} onChange={e => setMetaId(e.target.value)}>
+            {metas.length === 0 && <option value="">Cadastre uma meta primeiro</option>}
+            {metas.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label>Responsável</label>
+          <select className="select" value={respId} onChange={e => setRespId(e.target.value)}>
+            <option value="">—</option>
+            {ordenadas.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label>% de progresso</label>
+          <div style={{display:'flex', alignItems:'center', gap:8}}>
+            <input className="input" type="number" min="0" max="100" step="1" style={{width:90}} value={prog} onChange={e => setProg(e.target.value)}/>
+            <span style={{fontSize:13}}>%</span>
+            <div style={{flex:1}}><PeBarra valor={prog}/></div>
+          </div>
+        </div>
+        <div className="field">
+          <label>Data de finalização</label>
+          <input className="input" type="date" value={fim} onChange={e => setFim(e.target.value)}/>
+        </div>
+      </div>
+      <div className="field">
+        <label>Descrição</label>
+        <textarea className="input" value={descricao} onChange={e => setDescricao(e.target.value)} placeholder="Objetivo, escopo, critério de sucesso…"/>
+      </div>
+      <div className="field">
+        <label>Links</label>
+        <datalist id="pe-links-sug">{PE_LINKS_SUGERIDOS.map(s => <option key={s} value={s}/>)}</datalist>
+        {links.map(l => (
+          <div key={l.id} style={{display:'flex', gap:6, marginBottom:6}}>
+            <input className="input" style={{width:150}} list="pe-links-sug" placeholder="Nome (ex.: Cronograma)" value={l.label} onChange={e => setLink(l.id, 'label', e.target.value)}/>
+            <input className="input" style={{flex:1}} placeholder="https://…" value={l.url} onChange={e => setLink(l.id, 'url', e.target.value)}/>
+            <button type="button" className="btn btn-ghost btn-sm" title="Remover link" onClick={() => setLinks(x => x.filter(y => y.id !== l.id))}><IconTrash width="13" height="13"/></button>
+          </div>
+        ))}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setLinks(x => x.concat([{id: peNovoId(), label: x.length ? '' : 'Cronograma', url: ''}]))}><IconPlus width="12" height="12"/> Adicionar link</button>
+        <div className="hint">Cronograma, descrição, documentos, planilhas… qualquer ferramenta externa. Links sem endereço válido (http/https) são descartados ao salvar.</div>
+      </div>
+    </Modal>
+  );
+}
+
+function PeComentarios({projeto, autorPadrao, pessoas, onAdd, onDel}){
+  const [texto, setTexto] = useState('');
+  const [semana, setSemana] = useState(peSegunda());
+  const [autor, setAutor] = useState(autorPadrao || '');
+  const lista = (projeto.comentarios || []).slice().sort((a, b) => (b.semana || '').localeCompare(a.semana || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+  const semanas = [];
+  lista.forEach(c => { let g = semanas.find(s => s.semana === c.semana); if(!g){ g = {semana: c.semana, itens: []}; semanas.push(g); } g.itens.push(c); });
+  const pode = texto.trim().length > 0 && semana;
+  return (
+    <div style={{marginTop:10}}>
+      <div style={{fontSize:12, fontWeight:600, marginBottom:6}}>Comentários semanais ({lista.length})</div>
+      <div style={{display:'flex', gap:8, flexWrap:'wrap', alignItems:'flex-start'}}>
+        <textarea className="input" style={{flex:'1 1 320px', minHeight:54}} placeholder="Como está o projeto esta semana? Avanços, bloqueios, próximos passos…" value={texto} onChange={e => setTexto(e.target.value)}/>
+        <div style={{display:'flex', flexDirection:'column', gap:6}}>
+          <input className="input" type="date" title="Qualquer dia da semana a que o comentário se refere" value={semana} onChange={e => setSemana(e.target.value)}/>
+          <input className="input" list="pe-autores" placeholder="Autor" value={autor} onChange={e => setAutor(e.target.value)}/>
+          <datalist id="pe-autores">{pessoas.map(p => <option key={p.id} value={p.nome}/>)}</datalist>
+        </div>
+        <button type="button" className="btn btn-primary btn-sm" disabled={!pode} style={!pode ? {opacity:0.5, cursor:'not-allowed'} : undefined}
+          onClick={() => { onAdd({texto: texto.trim(), semana: peSegunda(semana), autor: autor.trim()}); setTexto(''); }}>Registrar</button>
+      </div>
+      {semanas.length === 0 && <div style={{fontSize:12, color:'var(--ink-soft)', marginTop:8}}>Nenhum comentário ainda.</div>}
+      {semanas.map(g => (
+        <div key={g.semana} style={{marginTop:10}}>
+          <div style={{fontSize:11, fontWeight:600, color:'var(--ink-soft)', textTransform:'uppercase', letterSpacing:.4}}>Semana de {peSemanaRotulo(g.semana)}</div>
+          {g.itens.map(c => (
+            <div key={c.id} style={{borderLeft:'3px solid var(--accent-soft)', padding:'4px 10px', margin:'4px 0', background:'var(--bg)', borderRadius:4, display:'flex', gap:8}}>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13, whiteSpace:'pre-wrap'}}>{c.texto}</div>
+                <div style={{fontSize:11, color:'var(--ink-soft)'}}>{c.autor || 'Sem autor'}{c.criadoEm ? ' · registrado em ' + peData(c.criadoEm.slice(0, 10)) : ''}</div>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" title="Excluir comentário" style={{alignSelf:'flex-start'}} onClick={() => onDel(c)}><IconTrash width="12" height="12"/></button>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Metas e projetos de 2027 (cadastro inicial pedido em 19/12/2026). Roda uma vez (flag seed2027 no próprio dado) e nunca duplica por nome.
+const PE_SEED_2027 = [
+  ['Rodar 100% dos módulos implementados', ['Produtizar ritos clientes', 'Fluxo do novo produto', 'Automação criação regras']],
+  ['Modelo de gestão automatizado, eficiente e produtivo', ['Atendimento por agentes', 'Reduzir leadtime de deployment', 'Utilização de AI no desenvolvimento']],
+  ['Maximizar nossas receitas com Marvin', ['Roadmap de produto', 'Serviço de dados premium', 'Refatoramento das análises', 'Uso AI Audit', 'Serviço de API de barramento']]
+];
+function peAplicarSeed2027(b){
+  if(b.seed2027) return b;
+  let metas = b.metas.slice(), projetos = b.projetos.slice();
+  PE_SEED_2027.forEach(([nomeMeta, projs]) => {
+    let m = metas.find(x => peChave(x.nome) === peChave(nomeMeta));
+    if(!m){ m = {id: peNovoId(), nome: nomeMeta, prazoBudget: '2027-12-31', prazoAtualizado: '2027-12-31', descricao: ''}; metas.push(m); }
+    projs.forEach(nome => {
+      if(!projetos.some(p => p.metaId === m.id && peChave(p.nome) === peChave(nome)))
+        projetos.push({id: peNovoId(), metaId: m.id, nome, descricao: '', responsavelId: '', responsavelNome: '', progresso: 0, dataFinalizacao: '', links: [], comentarios: []});
+    });
+  });
+  return {...b, metas, projetos, seed2027: true};
+}
+
+function PlanejamentoProjetos({data, actions, autor}){
+  const hojeIso = peHojeIso();
+  const pe = peNorm(data.planejamentoEstrategico);
+  const pessoas = data.pessoas || [];
+  const salvar = (fn, msg) => actions.planejamentoMutate(base => fn(peNorm(base)), msg);
+  const [modal, setModal] = useState(null); // {tipo:'proj'|'meta'|'delProj'|'delCom', item, proj}
+  const [aberto, setAberto] = useState({});
+  const [fResp, setFResp] = useState('');
+  const [fMeta, setFMeta] = useState('');
+  const semeou = useRef(false);
+  useEffect(() => {
+    if(semeou.current || pe.seed2027) return;
+    semeou.current = true;
+    actions.planejamentoMutate(base => peAplicarSeed2027(peNorm(base)), 'Metas e projetos de 2027 cadastrados');
+  }, []);
+  const fecha = () => setModal(null);
+  const respNome = (p) => { const x = pessoas.find(y => y.id === p.responsavelId); return x ? x.nome : (p.responsavelNome || ''); };
+  const projetos = pe.projetos.filter(p => (!fResp || p.responsavelId === fResp) && (!fMeta || p.metaId === fMeta));
+  const metasOrd = pe.metas.slice().sort((a, b) => (a.prazoAtualizado || '').localeCompare(b.prazoAtualizado || ''));
+  const grupos = metasOrd.map(m => ({meta: m, lista: projetos.filter(p => p.metaId === m.id)}));
+  const orfaos = projetos.filter(p => !pe.metas.some(m => m.id === p.metaId));
+  const mediaMeta = (id) => { const l = pe.projetos.filter(p => p.metaId === id); return l.length ? Math.round(l.reduce((s, p) => s + peProg(p.progresso), 0) / l.length) : null; };
+  const salvarProj = (v, item) => salvar(b => item.id
+    ? {...b, projetos: b.projetos.map(p => p.id === item.id ? {...p, ...v} : p)}
+    : {...b, projetos: b.projetos.concat([{id: peNovoId(), comentarios: [], ...v}])}, item.id ? 'Projeto atualizado' : 'Projeto criado');
+  const salvarMeta = (v, item) => item.id
+    ? salvar(b => ({...b, metas: b.metas.map(m => m.id === item.id ? {...m, ...v} : m)}), 'Meta atualizada')
+    : salvar(b => ({...b, metas: b.metas.concat([{id: peNovoId(), ...v}])}), 'Meta criada');
+  const setProgresso = (p, v) => salvar(b => ({...b, projetos: b.projetos.map(x => x.id === p.id ? {...x, progresso: peProg(v)} : x)}), null);
+  const addCom = (p, c) => salvar(b => ({...b, projetos: b.projetos.map(x => x.id === p.id ? {...x, comentarios: (x.comentarios || []).concat([{id: peNovoId(), criadoEm: new Date().toISOString(), ...c}])} : x)}), 'Comentário registrado');
+  const delCom = (p, c) => salvar(b => ({...b, projetos: b.projetos.map(x => x.id === p.id ? {...x, comentarios: (x.comentarios || []).filter(k => k.id !== c.id)} : x)}), 'Comentário excluído');
+  const th = {fontSize:11, fontWeight:600, color:'var(--ink-soft)'};
+
+  const cartao = (p) => {
+    const fim = p.dataFinalizacao || '';
+    const atrasado = fim && fim < hojeIso && peProg(p.progresso) < 100;
+    const ult = (p.comentarios || []).slice().sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''))[0];
+    const exp = !!aberto[p.id];
+    return (
+      <div key={p.id} className="card" style={{padding:'12px 16px', marginBottom:10}}>
+        <div style={{display:'flex', gap:12, alignItems:'center', flexWrap:'wrap'}}>
+          <div style={{flex:'1 1 240px', minWidth:200}}>
+            <div style={{fontWeight:600, fontSize:14}}>{p.nome}</div>
+            {p.descricao && <div style={{fontSize:12, color:'var(--ink-soft)', marginTop:2, whiteSpace:'pre-wrap'}}>{p.descricao}</div>}
+          </div>
+          <div style={{fontSize:12, minWidth:120}}><div style={th}>Responsável</div>{respNome(p) || '—'}</div>
+          <div style={{fontSize:12, minWidth:104}}><div style={th}>Finalização</div>
+            <span style={{color: atrasado ? 'var(--negative)' : 'inherit', fontWeight: atrasado ? 600 : 400}}>{peData(fim)}{atrasado ? ' · atrasado' : ''}</span></div>
+          <div style={{width:200}}>
+            <div style={th}>Progresso</div>
+            <div style={{display:'flex', alignItems:'center', gap:6}}>
+              <div style={{flex:1}}><PeBarra valor={p.progresso}/></div>
+              <PeValorPct valor={p.progresso} onCommit={v => setProgresso(p, v)}/>
+            </div>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" title="Editar projeto" onClick={() => setModal({tipo:'proj', item: p})}><IconEdit width="13" height="13"/></button>
+        </div>
+        <div style={{display:'flex', gap:6, flexWrap:'wrap', marginTop:8, alignItems:'center'}}>
+          {(p.links || []).map(l => (
+            <a key={l.id} href={l.url} target="_blank" rel="noopener noreferrer"
+              style={{display:'inline-flex', alignItems:'center', gap:5, padding:'4px 10px', borderRadius:99, background:'var(--accent-soft)', color:'var(--accent-ink)', fontSize:12, fontWeight:600, textDecoration:'none'}}>
+              <IconExternal width="11" height="11"/>{l.label}</a>
+          ))}
+          {(!p.links || p.links.length === 0) && <span style={{fontSize:12, color:'var(--ink-soft)'}}>Sem links. Use o lápis para adicionar Cronograma, Descrição etc.</span>}
+          <button type="button" className="btn btn-ghost btn-sm" style={{marginLeft:'auto'}} onClick={() => setAberto(a => ({...a, [p.id]: !a[p.id]}))}>
+            {exp ? 'Ocultar comentários' : 'Comentários (' + (p.comentarios || []).length + ')'}</button>
+        </div>
+        {!exp && ult && <div style={{fontSize:12, color:'var(--ink-soft)', marginTop:6}}>Último comentário · semana de {peSemanaRotulo(ult.semana)}: {String(ult.texto).length > 140 ? String(ult.texto).slice(0, 140) + '…' : ult.texto}</div>}
+        {exp && <PeComentarios projeto={p} autorPadrao={autor} pessoas={pessoas} onAdd={c => addCom(p, c)} onDel={c => setModal({tipo:'delCom', item: c, proj: p})}/>}
+      </div>
+    );
+  };
+
+  return (
+    <div>
+      <div className="card" style={{padding:'18px 22px'}}>
+        <div className="section-block-head">
+          <div>
+            <div className="section-block-title">Projetos</div>
+            <div className="section-block-desc">Central de informações dos projetos, agrupados por meta. O cronograma detalhado fica na ferramenta externa (link “Cronograma”); aqui ficam responsável, progresso, data de finalização e o histórico semanal.</div>
+          </div>
+          <div style={{display:'flex', gap:8}}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setModal({tipo:'meta', item:{}})}><IconPlus width="12" height="12"/> Meta</button>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => setModal({tipo:'proj', item:{}})}><IconPlus width="12" height="12"/> Projeto</button>
+          </div>
+        </div>
+        <div style={{display:'flex', gap:10, flexWrap:'wrap', marginBottom:4}}>
+          <select className="select" style={{width:'auto'}} value={fMeta} onChange={e => setFMeta(e.target.value)}>
+            <option value="">Todas as metas</option>
+            {metasOrd.map(m => <option key={m.id} value={m.id}>{m.nome}</option>)}
+          </select>
+          <select className="select" style={{width:'auto'}} value={fResp} onChange={e => setFResp(e.target.value)}>
+            <option value="">Todos os responsáveis</option>
+            {pessoas.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
+          </select>
+        </div>
+      </div>
+
+      {pe.metas.length === 0 && (
+        <div style={{marginTop:16}}><EmptyState icon={IconTarget} title="Nenhuma meta cadastrada" sub="Cadastre uma meta para poder vincular projetos a ela." action={<button className="btn btn-primary btn-sm" onClick={() => setModal({tipo:'meta', item:{}})}>Nova meta</button>}/></div>
+      )}
+      {grupos.filter(g => g.lista.length || (!fResp && !fMeta)).map(g => {
+        const media = mediaMeta(g.meta.id);
+        return (
+          <div key={g.meta.id} style={{marginTop:20}}>
+            <div style={{display:'flex', alignItems:'center', gap:12, flexWrap:'wrap', marginBottom:8}}>
+              <IconTarget width="16" height="16"/>
+              <div style={{fontWeight:700, fontSize:15}}>{g.meta.nome}</div>
+              <div style={{fontSize:12, color:'var(--ink-soft)'}}>Prazo {peData(g.meta.prazoAtualizado)}</div>
+              {media !== null && <div style={{width:160}}><PeBarra valor={media} altura={6}/></div>}
+              <button type="button" className="btn btn-ghost btn-sm" title="Editar meta" onClick={() => setModal({tipo:'meta', item: g.meta})}><IconEdit width="12" height="12"/></button>
+              <button type="button" className="btn btn-ghost btn-sm" style={{marginLeft:'auto'}} onClick={() => setModal({tipo:'proj', item:{metaId: g.meta.id}})}><IconPlus width="12" height="12"/> Projeto nesta meta</button>
+            </div>
+            {g.lista.length === 0 ? <div style={{fontSize:12, color:'var(--ink-soft)', padding:'6px 0'}}>Nenhum projeto nesta meta ainda.</div> : g.lista.map(cartao)}
+          </div>
+        );
+      })}
+      {orfaos.length > 0 && (
+        <div style={{marginTop:20}}>
+          <div style={{fontWeight:700, fontSize:15, marginBottom:8}}>Sem meta</div>
+          {orfaos.map(cartao)}
+        </div>
+      )}
+
+      {modal && modal.tipo === 'proj' && <PeProjetoModal inicial={modal.item} metas={metasOrd} pessoas={pessoas} onClose={fecha}
+        onSave={v => { salvarProj(v, modal.item); fecha(); }}
+        onDelete={modal.item.id ? () => setModal({tipo:'delProj', item: modal.item}) : null}/>}
+      {modal && modal.tipo === 'meta' && <PeMetaModal inicial={modal.item} onClose={fecha}
+        onSave={v => { salvarMeta(v, modal.item); fecha(); }} onDelete={null}/>}
+      <ConfirmDialog open={!!modal && modal.tipo === 'delProj'} title="Excluir projeto" text={modal && modal.item ? 'Excluir o projeto "' + (modal.item.nome || '') + '" e todo o histórico de comentários? Esta ação não pode ser desfeita.' : ''}
+        onCancel={fecha} onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, projetos: b.projetos.filter(p => p.id !== id)}), 'Projeto excluído'); fecha(); }}/>
+      <ConfirmDialog open={!!modal && modal.tipo === 'delCom'} title="Excluir comentário" text="Excluir este comentário do histórico? Esta ação não pode ser desfeita."
+        onCancel={fecha} onConfirm={() => { delCom(modal.proj, modal.item); fecha(); }}/>
+    </div>
+  );
+}
+
+function PeValorPct({valor, onCommit}){
+  const [t, setT] = useState(null);
+  return (
+    <input className="input" type="number" min="0" max="100" style={{width:58, padding:'3px 6px', fontSize:12}} title="Digite o % de progresso"
+      value={t === null ? String(peProg(valor)) : t}
+      onChange={e => setT(e.target.value)}
+      onBlur={() => { if(t !== null){ onCommit(peProg(t)); setT(null); } }}
+      onKeyDown={e => { if(e.key === 'Enter') e.target.blur(); }}/>
+  );
+}
+
+function PlanejamentoPage({data, actions, autor}){
+  const [aba, setAba] = useState('projetos'); // 'projetos' | 'metas'
+  const abas = [['projetos', 'Projetos'], ['metas', 'Metas, receita e ações']];
+  return (
+    <div>
+      <div style={{display:'inline-flex', border:'1px solid var(--line)', borderRadius:8, overflow:'hidden', marginBottom:16}}>
+        {abas.map(([k, l]) => (
+          <button key={k} type="button" className="btn btn-sm" onClick={() => setAba(k)}
+            style={{borderRadius:0, border:'none', background: aba === k ? 'var(--accent)' : 'transparent', color: aba === k ? '#fff' : 'var(--ink-soft)'}}>{l}</button>
+        ))}
+      </div>
+      {aba === 'projetos' ? <PlanejamentoProjetos data={data} actions={actions} autor={autor}/> : <PlanejamentoMetasPage data={data} actions={actions}/>}
+    </div>
+  );
+}
+
 const SECTION_META = {
   overview: {title:'Organograma', eyebrow:'Visão geral do time'},
   roles: {title:'Papéis e Responsabilidades', eyebrow:'Organização de funções'},
@@ -15686,7 +16045,7 @@ const SECTION_META = {
   demandas: {title:'Demandas', eyebrow:'Tickets Movidesk por cliente'},
   report: {title:'Report', eyebrow:'Histórico de registros por cliente'},
   rotina: {title:'Rotina', eyebrow:'Cronograma do mês e reuniões'},
-  planejamento: {title:'Planejamento Estratégico', eyebrow:'Metas, ações e curva de receita'},
+  planejamento: {title:'Planejamento Estratégico', eyebrow:'Central de projetos, metas e curva de receita'},
 };
 
 const ALLOWED_EMAIL_DOMAIN = '@rivio.com.br';
@@ -16925,7 +17284,7 @@ function App(){
           {route.section === 'demandas' && <DemandasPage data={data} actions={actions}/>}
           {route.section === 'report' && <ReportPage data={data} actions={actions}/>}
           {route.section === 'rotina' && <RotinaPage data={data} actions={actions}/>}
-          {route.section === 'planejamento' && <PlanejamentoPage data={data} actions={actions}/>}
+          {route.section === 'planejamento' && <PlanejamentoPage data={data} actions={actions} autor={(authUser && (authUser.displayName || authUser.email)) || ''}/>}
         </div>
       </div>
       <ToastStack toasts={toasts}/>
