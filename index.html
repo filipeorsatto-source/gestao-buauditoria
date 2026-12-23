@@ -919,7 +919,7 @@ function trocarAnoVisao(ano){
 // lateral (ver Sidebar). Serve pra confirmar rapidamente se o navegador/GitHub Pages está mesmo servindo
 // a versão mais recente antes de investigar um bug "que já devia ter sido corrigido": se o número aqui
 // não bater com o da última versão enviada, é cache (do navegador ou do GitHub Pages), não um bug novo.
-const APP_BUILD_ID = '2026-12-19.2';
+const APP_BUILD_ID = '2026-12-23.1';
 
 const CLIENTES_DEFAULT = ['Einstein SP','Einstein GO','Sírio SP','Sírio BSB','HCOR','HAOC','AC Camargo','Interno'];
 
@@ -15684,9 +15684,9 @@ function PlanejamentoMetasPage({data, actions}){
           onSave={(v) => { salvarIni(v, modal.item); fecha(); }}/>
       )}
       <ConfirmDialog open={!!modal && modal.tipo === 'delMeta'} title="Excluir meta"
-        text={modal && modal.tipo === 'delMeta' ? 'Excluir a meta "' + modal.item.nome + '", suas iniciativas e as ' + pe.acoes.filter(a => a.metaId === modal.item.id).length + ' ação(ões) ligadas a ela? Não dá para desfazer.' : ''}
+        text={modal && modal.tipo === 'delMeta' ? 'Excluir a meta "' + modal.item.nome + '", suas iniciativas e as ' + pe.acoes.filter(a => a.metaId === modal.item.id).length + ' ação(ões) e ' + pe.projetos.filter(p => p.metaId === modal.item.id).length + ' projeto(s) ligados a ela? Não dá para desfazer.' : ''}
         onCancel={fecha}
-        onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, metas: b.metas.filter(m => m.id !== id), acoes: b.acoes.filter(a => a.metaId !== id), iniciativas: b.iniciativas.filter(r => r.metaId !== id)}), 'Meta excluída'); fecha(); }}/>
+        onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, metas: b.metas.filter(m => m.id !== id), acoes: b.acoes.filter(a => a.metaId !== id), iniciativas: b.iniciativas.filter(r => r.metaId !== id), projetos: b.projetos.filter(p => p.metaId !== id)}), 'Meta excluída'); fecha(); }}/>
       <ConfirmDialog open={!!modal && modal.tipo === 'delAcao'} title="Excluir ação"
         text={modal && modal.tipo === 'delAcao' ? 'Excluir a ação "' + modal.item.titulo + '"?' : ''}
         onCancel={fecha}
@@ -16001,7 +16001,11 @@ function PlanejamentoProjetos({data, actions, autor}){
         onSave={v => { salvarProj(v, modal.item); fecha(); }}
         onDelete={modal.item.id ? () => setModal({tipo:'delProj', item: modal.item}) : null}/>}
       {modal && modal.tipo === 'meta' && <PeMetaModal inicial={modal.item} onClose={fecha}
-        onSave={v => { salvarMeta(v, modal.item); fecha(); }} onDelete={null}/>}
+        onSave={v => { salvarMeta(v, modal.item); fecha(); }}
+        onDelete={modal.item.id ? () => setModal({tipo:'delMeta', item: modal.item}) : null}/>}
+      <ConfirmDialog open={!!modal && modal.tipo === 'delMeta'} title="Excluir meta"
+        text={modal && modal.tipo === 'delMeta' ? 'Excluir a meta "' + modal.item.nome + '" e os ' + pe.projetos.filter(p => p.metaId === modal.item.id).length + ' projeto(s) com seus comentários, além das iniciativas e ações dela na outra aba? Não dá para desfazer.' : ''}
+        onCancel={fecha} onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, metas: b.metas.filter(m => m.id !== id), projetos: b.projetos.filter(p => p.metaId !== id), acoes: b.acoes.filter(a => a.metaId !== id), iniciativas: b.iniciativas.filter(r => r.metaId !== id)}), 'Meta excluída'); fecha(); }}/>
       <ConfirmDialog open={!!modal && modal.tipo === 'delProj'} title="Excluir projeto" text={modal && modal.item ? 'Excluir o projeto "' + (modal.item.nome || '') + '" e todo o histórico de comentários? Esta ação não pode ser desfeita.' : ''}
         onCancel={fecha} onConfirm={() => { const id = modal.item.id; salvar(b => ({...b, projetos: b.projetos.filter(p => p.id !== id)}), 'Projeto excluído'); fecha(); }}/>
       <ConfirmDialog open={!!modal && modal.tipo === 'delCom'} title="Excluir comentário" text="Excluir este comentário do histórico? Esta ação não pode ser desfeita."
